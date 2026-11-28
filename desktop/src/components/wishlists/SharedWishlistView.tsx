@@ -14,6 +14,7 @@ import { WishlistThumbnail } from './WishlistThumbnail'
 import getLightColor from '../common/getLightColor'
 import getFadeGradient from '../common/getFadeGradient'
 import { DueBadge, hasDueCountdown } from '../common/DueBadge'
+import { parseLocalDate } from '../../utils/wishlistUtils'
 import { OpenListNotice } from './OpenListNotice'
 import type { WishlistVisibility } from '../../types/types'
 import { useBackNavigation } from '../../hooks/useBackNavigation'
@@ -96,8 +97,9 @@ export function SharedWishlistView({
   }, [wishlist.id, wishlist.owner_id, user?.id, isLoggedIn, demoMode])
 
   const formatDueDate = (dateString?: string | null) => {
-    if (!dateString) return null
-    const date = new Date(dateString)
+    // Local parse: new Date('YYYY-MM-DD') is UTC midnight, a day early west of UTC
+    const date = parseLocalDate(dateString)
+    if (!date) return null
     return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
   }
 
@@ -255,7 +257,7 @@ export function SharedWishlistView({
           boxSize={thumbBox}
           iconSize={thumbIcon}
           sx={{ boxShadow: '0 4px 60px rgba(0,0,0,0.5)' }}
-          showBackground={false}
+          bgColor={headerColor}
         />
 
         {/* Wishlist Info */}
@@ -269,10 +271,13 @@ export function SharedWishlistView({
             {wishlist.title}
           </Heading>
 
+          {/* display lives on a wrapper: lineClamp sets display itself and would undo the hiding */}
           {wishlist.description && (
-            <Text display={r('none', 'block')} color={COLORS.text.secondary} fontSize={compactHeader ? 'xs' : 'sm'} mt={compactHeader ? 0 : 2} lineClamp={1}>
-              {wishlist.description}
-            </Text>
+            <Box display={r('none', 'block')}>
+              <Text color={COLORS.text.secondary} fontSize={compactHeader ? 'xs' : 'sm'} mt={compactHeader ? 0 : 2} lineClamp={1}>
+                {wishlist.description}
+              </Text>
+            </Box>
           )}
 
           <HStack gap={2} color={COLORS.text.secondary} fontSize={r('md', compactHeader ? 'xs' : 'sm')} mt={r(0, compactHeader ? 0 : 2)}>
@@ -323,9 +328,11 @@ export function SharedWishlistView({
           )}
 
           {!compactHeader && wishlist.description && (
-            <Text display={{ base: 'block', md: 'none' }} color={COLORS.text.secondary} fontSize="xs" lineClamp={2} mt={1}>
-              {wishlist.description}
-            </Text>
+            <Box display={{ base: 'block', md: 'none' }} mt={1}>
+              <Text color={COLORS.text.secondary} fontSize="xs" lineClamp={2}>
+                {wishlist.description}
+              </Text>
+            </Box>
           )}
         </VStack>
       </Stack>

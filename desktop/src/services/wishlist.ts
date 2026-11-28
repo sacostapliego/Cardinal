@@ -191,7 +191,9 @@ export const wishlistAPI = {
   updateWishlist: async (id: string, wishlist: UpdateWishlistData): Promise<Wishlist> => {
     const formData = new FormData();
     if (wishlist.title !== undefined) formData.append('title', wishlist.title);
-    if (wishlist.description !== undefined) formData.append('description', wishlist.description);
+    // An empty field reaches the API as "not sent", so clearing uses a flag (as due_date does)
+    if (wishlist.description === '' || wishlist.description === null) formData.append('remove_description', 'true');
+    else if (wishlist.description !== undefined) formData.append('description', wishlist.description);
     if (wishlist.is_public !== undefined) formData.append('is_public', wishlist.is_public ? 'true' : 'false');
     if (wishlist.color !== undefined) formData.append('color', wishlist.color);
     if (wishlist.image !== undefined) formData.append('image', wishlist.image as string);

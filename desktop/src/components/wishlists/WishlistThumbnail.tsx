@@ -19,6 +19,8 @@ interface WishlistThumbnailProps {
   sx?: SystemStyleObject
   borderRadius?: string
   showBackground?: boolean
+  /** Solid colour behind an icon, overriding the list colour */
+  bgColor?: string
 }
 
 /**
@@ -32,6 +34,7 @@ export function WishlistThumbnail({
   sx,
   borderRadius = 'md',
   showBackground = true,
+  bgColor,
 }: WishlistThumbnailProps) {
   const thumbnail = resolveWishlistThumbnail(wishlist)
 
@@ -63,7 +66,7 @@ export function WishlistThumbnail({
       w={boxSize}
       h={boxSize}
       borderRadius={borderRadius}
-      bg={showBackground ? (wishlist.color || '#212121') : 'transparent'}
+      bg={bgColor ?? (showBackground ? (wishlist.color || '#212121') : 'transparent')}
       display="flex"
       alignItems="center"
       justifyContent="center"

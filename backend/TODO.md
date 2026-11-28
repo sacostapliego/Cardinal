@@ -15,6 +15,15 @@ Fix soon, from the backend security review:
 - [ ] `src/views/SettingsPage.tsx:211` (desktop) — Reset Password is a stub, and changing a password is the only way to revoke a stolen 90-day token
 - [ ] `src/utils/storage.ts:23` (desktop) — Safari can clear localStorage and script-set cookies after 7 days, so iPhone users may sign in more often than 90 days
 
+Password reset ("Forgot password?" on the login page; also unblocks the two email-verification items above):
+
+- [ ] Pick an email provider and verify the sending domain (SPF, DKIM, DMARC records in DNS). Resend is free up to 3,000 emails a month; AWS SES costs about $0.10 per 1,000 and sits next to the S3 setup
+- [ ] Migration: `password_reset_tokens` table (`user_id`, `token_hash`, `expires_at`, `used_at`), plus `users.password_changed_at`
+- [ ] `POST /auth/forgot-password` — rate limited; always answers "if that account exists, we sent a link" so it never reveals whether an email is registered; stores only a SHA-256 hash of a `secrets.token_urlsafe(32)` token, valid 30–60 minutes
+- [ ] `POST /auth/reset-password` — checks the hash, expiry and that it is unused, applies the 8-character minimum and bcrypt, marks the token used and sets `password_changed_at`
+- [ ] `middleware/auth.py` — reject JWTs issued before `password_changed_at`, so a reset signs out every other device
+- [ ] Desktop: "Forgot password?" link on the login page, a request page and a `/auth/reset?token=` page; replace the stub in `SettingsPage.tsx`
+
 Low priority:
 
 - [ ] `requirements.txt:2` — versions are unpinned, so a deploy can pull a breaking release

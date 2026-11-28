@@ -155,6 +155,7 @@ async def update_wishlist(
     wishlist_id: uuid.UUID,
     title: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
+    remove_description: bool = Form(False),
     color: Optional[str] = Form(None),
     is_public: Optional[bool] = Form(None),
     image: Optional[str] = Form(None),
@@ -211,7 +212,10 @@ async def update_wishlist(
     # Update scalar fields
     if title is not None:
         db_wishlist.title = title
-    if description is not None:
+    # FastAPI reads an empty form field as "not sent", so clearing needs its own flag
+    if remove_description:
+        db_wishlist.description = None
+    elif description is not None:
         db_wishlist.description = description
     if color is not None:
         db_wishlist.color = color
