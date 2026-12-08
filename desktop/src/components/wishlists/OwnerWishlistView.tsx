@@ -10,6 +10,7 @@ import { WishlistMenu, getOwnerMenuOptions } from './WishlistMenu'
 import { EditWishlistModal } from './EditWishlistModal'
 import { AddItemModal } from '../items/AddItemModal'
 import { ItemSelectionManager } from '../items/ItemSelectionManager'
+import { CopyItemsDialog } from '../items/CopyItemsDialog'
 import { toaster } from '../ui/toaster'
 import { WishlistThumbnail } from './WishlistThumbnail'
 import getLightColor from '../common/getLightColor'
@@ -73,6 +74,7 @@ export function OwnerWishlistView({
   const [isDeletingWishlist, setIsDeletingWishlist] = useState(false)
   const [showDeleteWishlistConfirm, setShowDeleteWishlistConfirm] = useState(false)
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false)
+  const [isCopyDialogOpen, setIsCopyDialogOpen] = useState(false)
   const profileImage =
     demoMode || !wishlist.owner_id ? null : `${API_URL}users/${wishlist.owner_id}/profile-image`
 
@@ -220,6 +222,15 @@ export function OwnerWishlistView({
                 Cancel
               </Button>
               <Button
+                variant="outline"
+                color="white"
+                borderColor="whiteAlpha.500"
+                onClick={() => setIsCopyDialogOpen(true)}
+                disabled={selectedItems.length === 0}
+              >
+                Copy to…
+              </Button>
+              <Button
                 bg={COLORS.error}
                 color="white"
                 onClick={() => setDeleteConfirmVisible(true)}
@@ -356,6 +367,14 @@ export function OwnerWishlistView({
             refetchItems={refetchItems || (() => {})}
             confirmDeleteVisible={deleteConfirmVisible}
             setConfirmDeleteVisible={setDeleteConfirmVisible}
+          />
+
+          <CopyItemsDialog
+            isOpen={isCopyDialogOpen}
+            onClose={() => setIsCopyDialogOpen(false)}
+            itemIds={selectedItems}
+            currentWishlistId={wishlist.id}
+            onCopied={cancelSelection}
           />
 
           <ConfirmDialog

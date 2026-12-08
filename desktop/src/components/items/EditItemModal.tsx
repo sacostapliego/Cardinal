@@ -41,6 +41,7 @@ export function EditItemModal({ isOpen, onClose, itemId, onSuccess }: EditItemMo
         currentImageUri: itemImageUrl(itemData) || undefined,
         priority: itemData.priority || 0,
         isContribution: itemData.is_contribution || false,
+        imageFit: itemData.image_fit || 'contain',
         ownerSeedAmount:
           itemData.owner_seed_amount !== undefined && itemData.owner_seed_amount !== null
             ? String(itemData.owner_seed_amount)
@@ -69,6 +70,7 @@ export function EditItemModal({ isOpen, onClose, itemId, onSuccess }: EditItemMo
         url: formData.url || undefined,
         priority: formData.priority,
         is_contribution: formData.isContribution,
+        image_fit: formData.imageFit,
         // Sending 0 rather than undefined when the owner clears the field, so
         // clearing it actually clears it instead of being stripped below.
         owner_seed_amount: formData.isContribution

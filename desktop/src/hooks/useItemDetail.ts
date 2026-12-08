@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { readCachedItem, writeCachedItem } from '../utils/itemCache'
 import { wishlistAPI } from '../services/wishlist'
 import { friendsAPI } from '../services/friends'
 import { userAPI } from '../services/user'
@@ -13,7 +14,9 @@ interface WishlistInfo {
 export const useItemDetail = (
   itemId: string | undefined,
   wishlistId: string | undefined,
-  isPublicView: boolean = false
+  isPublicView: boolean = false,
+  /** The signed-in user's id, so a cached copy is only ever shown to whoever fetched it. */
+  viewerId?: string | null
 ) => {
   const [item, setItem] = useState<WishlistItem | null>(null)
   const [wishlistColor, setWishlistColor] = useState<string>('')
@@ -21,6 +24,8 @@ export const useItemDetail = (
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isOwner, setIsOwner] = useState(false)
+  /** The id of the item currently on screen, so a refetch can keep it there. */
+  const shownItemId = useRef<string | null>(null)
 
   const fetchData = useCallback(async () => {
     if (!itemId || !wishlistId) {
@@ -32,11 +37,24 @@ export const useItemDetail = (
       return
     }
 
-    setIsLoading(true)
     setError(null)
-    setItem(null)
-    setWishlistColor('')
-    setWishlistInfo(null)
+
+    // Draw straight away from what the list page (or an earlier visit) already
+    // fetched, then refresh below without blanking the page. A refetch of the
+    // item already on screen - after a claim, say - keeps it there too.
+    const cached = readCachedItem(viewerId, wishlistId, itemId)
+    if (cached) {
+      setItem(cached.item)
+      setWishlistColor(cached.wishlistColor)
+      setWishlistInfo(cached.wishlistInfo)
+      setIsOwner(cached.isOwner)
+      setIsLoading(false)
+    } else if (shownItemId.current !== itemId) {
+      setIsLoading(true)
+      setItem(null)
+      setWishlistColor('')
+      setWishlistInfo(null)
+    }
 
     try {
       if (isPublicView) {
@@ -182,11 +200,18 @@ export const useItemDetail = (
     } finally {
       setIsLoading(false)
     }
-  }, [itemId, wishlistId, isPublicView])
+  }, [itemId, wishlistId, isPublicView, viewerId])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  // Remember what was fetched, for the next visit and for a quiet refetch
+  useEffect(() => {
+    shownItemId.current = item?.id ?? null
+    if (!item || isLoading || !wishlistId || !wishlistColor) return
+    writeCachedItem(viewerId, wishlistId, { item, wishlistColor, wishlistInfo, isOwner })
+  }, [item, isLoading, wishlistId, wishlistColor, wishlistInfo, isOwner, viewerId])
 
   return { 
     item, 

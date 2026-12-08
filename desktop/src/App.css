@@ -37,6 +37,24 @@ body {
   }
 }
 
+/*
+  iOS Safari zooms the page in on any field whose text is under 16px, and does
+  not zoom back out when the field loses focus. Chakra's inputs are 14px, so
+  tapping a field in the add-item form left the page stuck zoomed in.
+
+  16px on touch screens stops the zoom without taking pinch-zoom away from
+  anyone (the other fix, maximum-scale=1 in the viewport tag, would). This is
+  unlayered CSS, so it outranks Chakra's layered styles without !important.
+  Desktop keeps the smaller size.
+*/
+@media (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 /* iOS scroll fix - momentum scrolling and prevent scroll chaining */
 @supports (-webkit-touch-callout: none) {
   .scroll-container-ios {

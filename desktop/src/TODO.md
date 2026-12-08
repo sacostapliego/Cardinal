@@ -1,6 +1,4 @@
 ### TODO:
-- Item display option: let users choose how to display their item — the current method, or a
-  "cover" option (image fills the card)
 - Collaboration wishlist: is there a way for multiple users to edit one wishlist (add, remove and
   edit items)?
 ----
@@ -67,3 +65,41 @@ Every change is phone-only (`mdDown` / `base`) — desktop stays as it is.
 - Claiming a contribution item is refused with a readable message
 - Turning contributions off after a pledge is refused with a readable message
 - Contribution panel at 375px
+
+
+### December 2026
+- [ ] **Back / next arrows on the item page** (on hold) — see the plan below.
+- [x] **Faster item page** — opening an item from its list now draws at once from the items the list
+  already loaded (`utils/itemCache.ts`), then refreshes quietly. A refetch (after a claim or an edit)
+  no longer blanks the page to "Loading...". This is also what the arrows will need.
+- [x] **Phone zooming into form fields** — iOS zooms on any field under 16px and never zooms back.
+  Fields are now 16px on touch screens (`App.css`); desktop keeps 14px, pinch-zoom still works.
+- [x] **Cropping photos** — the iOS photo picker's crop cannot be used from a website (Safari hands
+  over the original file; only a native app can ask for an edited one). Instead there's an
+  **Adjust** button under the item photo, for new and already-saved photos: drag to move, pinch or
+  slide to zoom, and zoom out to fit the whole photo.
+- [x] **Copy items to another list** — list menu → Select Items → **Copy to…**. A copy, not a move:
+  the old list keeps them, the copies start unclaimed with no pledges, and each gets its own photo.
+- [x] **Whole photo / Fill square** — chosen under the photo when adding or editing an item.
+  Needs `backend/supabase/migrations_v3_007_item_image_fit.sql` run **before** the backend deploys.
+
+Check by hand:
+- iPhone: tap each field in Add Item — no zoom; pinch-zoom on the page still works
+- Adjust a new photo and an already-saved one (owner of a private list); both save
+- Fill square on: wishlist rows, grid, item page, claimed cards (home + /items/claimed)
+- Copy 2 items (one with a photo) to another list; delete an original — the copy keeps its photo
+- Open an item from a list — no "Loading..."; claim it — the page does not flash
+
+#### Plan for the back / next arrows
+- **Which item is next:** the list's sort lives only in the list page's state today, so the item page
+  can't know it. Put it in the URL (`/wishlist/ID?sort=price-low`) and carry it onto the item link
+  (`/wishlist/ID/ITEM?sort=price-low`). The item page sorts the cached list the same way, using the
+  same sort function as the list, and takes the neighbours. A shared link with no `sort` uses the
+  default order, the same as the list shows.
+- **History:** step with `router.replace`, so Back still goes to the list rather than through every
+  item viewed.
+- **Speed and animation:** neighbours are already in the cache, so a step draws at once; also preload
+  the next/previous photos (`new Image().src = ...`). A short horizontal slide keyed on the item id,
+  plus swipe left/right on phones.
+- **Layout:** friends/guests `‹  [ Claim ]  ›` in the claim bar; owners just `‹  3 of 12  ›`.
+  Contribution items: arrows either side of the panel's button. Arrows hidden at the ends.

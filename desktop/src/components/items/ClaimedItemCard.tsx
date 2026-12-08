@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, HStack, VStack, Text, Image, IconButton, Spacer } from '@chakra-ui/react'
+import { Box, HStack, VStack, Text, IconButton, Spacer } from '@chakra-ui/react'
 import { FaChevronRight } from 'react-icons/fa'
 import { LuGift } from 'react-icons/lu'
 import type { BoxProps } from '@chakra-ui/react'
@@ -8,6 +8,8 @@ import { COLORS } from '../../styles/common'
 import { DueBadge, hasDueCountdown } from '../common/DueBadge'
 import { FooterRule } from '../common/FooterRule'
 import getLightColor from '../common/getLightColor'
+import { ItemImage } from '../common/ItemImage'
+import type { ImageFit } from '../../types/types'
 
 export interface ClaimedItem {
   id: string
@@ -18,6 +20,7 @@ export interface ClaimedItem {
   price?: number | null
   image?: string
   image_token?: string | null
+  image_fit?: ImageFit
   owner_name: string
   color?: string
   wishlist_id?: string
@@ -80,10 +83,10 @@ export function ClaimedItemCard({
         display="flex"
         alignItems="center"
         justifyContent="center"
-        p={compact ? 1.5 : { base: 1.5, md: 2 }}
+        p={imageUrl && item.image_fit === 'cover' ? 0 : compact ? 1.5 : { base: 1.5, md: 2 }}
       >
         {imageUrl ? (
-          <Image src={imageUrl} alt={item.name} maxW="100%" maxH="100%" objectFit="contain" draggable={false} />
+          <ItemImage src={imageUrl} alt={item.name} fit={item.image_fit} draggable={false} />
         ) : (
           <Box as={LuGift} boxSize={compact ? '1.5rem' : { base: '1.75rem', md: '2.25rem' }} color="whiteAlpha.800" />
         )}

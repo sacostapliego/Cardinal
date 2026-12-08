@@ -5,13 +5,18 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
 
-from pydantic import BaseModel, ConfigDict, HttpUrl
-from typing import Optional, Union
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from typing import List, Literal, Optional
 from datetime import datetime
 
 from .base import Base
 from .guest_session import GuestSession  # noqa: F401  (registers the mapper for the relationship below)
 from .item_contribution import ItemContribution  # noqa: F401  (same)
+
+ImageFit = Literal['contain', 'cover']
+
+# One request copies at most this many items, so a single call stays bounded.
+MAX_ITEMS_PER_COPY = 200
 
 # Model for Wish List Item
 class WishListItem(Base):
@@ -54,7 +59,11 @@ class WishListItem(Base):
     # the rule that hides contributions from a blind owner needs no exception
     # carved out for the owner's own row.
     owner_seed_amount = Column(Float, nullable=True)
-    
+
+    # How the photo fills its square: 'contain' shows all of it, padded on the
+    # list's colour; 'cover' fills the square edge to edge.
+    image_fit = Column(String(10), nullable=False, default='contain', server_default='contain')
+
     # timestamps
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -83,6 +92,7 @@ class WishListItemBase(BaseModel):
     # When true, `price` (if set) is the funding goal. See ItemContribution.
     is_contribution: bool = False
     owner_seed_amount: Optional[float] = None
+    image_fit: ImageFit = 'contain'
     
 class WishListItemCreate(WishListItemBase):
     pass
@@ -98,6 +108,7 @@ class WishListItemUpdate(WishListItemBase):
     wishlist_id: Optional[uuid.UUID] = None
     is_contribution: Optional[bool] = None
     owner_seed_amount: Optional[float] = None
+    image_fit: Optional[ImageFit] = None
 
 class WishListItemResponse(WishListItemBase):
     id: uuid.UUID
@@ -140,3 +151,8 @@ class WishListItemResponse(WishListItemBase):
     
 class ScrapeRequest(BaseModel):
     url: HttpUrl
+
+class CopyItemsRequest(BaseModel):
+    """Copy some of the caller's items onto another of their lists."""
+    item_ids: List[uuid.UUID] = Field(min_length=1, max_length=MAX_ITEMS_PER_COPY)
+    wishlist_id: uuid.UUID

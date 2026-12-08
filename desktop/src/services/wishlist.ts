@@ -8,7 +8,8 @@ import type {
   ScrapedItemData,
   CreateWishlistData,
   UpdateWishlistData,
-  ItemContribution
+  ItemContribution,
+  ImageFit
 } from '../types/types'
 
 export interface ClaimedItemResponse {
@@ -18,6 +19,7 @@ export interface ClaimedItemResponse {
   price?: number | null;
   image?: string;
   image_token?: string | null;
+  image_fit?: ImageFit;
   owner_id: string;
   owner_name: string;
   wishlist_id?: string;
@@ -140,6 +142,12 @@ export const wishlistAPI = {
     return response.data;
   },
   
+  /** Copy the caller's own items onto another of their lists. Claims and pledges stay behind. */
+  copyItems: async (itemIds: string[], wishlistId: string): Promise<WishlistItem[]> => {
+    const response = await api.post('/wishlist/copy', { item_ids: itemIds, wishlist_id: wishlistId });
+    return response.data;
+  },
+
   deleteItem: async (id: string): Promise<void> => {
     const response = await api.delete(`/wishlist/${id}`);
     return response.data;

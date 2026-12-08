@@ -171,7 +171,7 @@ def delete_user(
 
 # Get user profile image
 @router.get('/{user_id}/profile-image', response_class=Response)
-async def get_user_profile_image(
+def get_user_profile_image(
     user_id: uuid.UUID,
     db: Session = Depends(get_db)
 ):
@@ -179,11 +179,14 @@ async def get_user_profile_image(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.pfp:
         raise HTTPException(status_code=404, detail="Profile image not found")
-    
+
+    pfp_url = user.pfp
+    # Hand the connection back before the download, as the item image route does
+    db.close()
+
     try:
-        # Extract the key from the URL
         # Format: https://bucket-name.s3.amazonaws.com/profile_pictures/image-id.jpg
-        s3_key = user.pfp.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
+        s3_key = pfp_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
         
         # Get the object from S3
         response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)

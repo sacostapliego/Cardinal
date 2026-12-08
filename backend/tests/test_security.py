@@ -95,6 +95,9 @@ class StubDb:
     def refresh(self, row):
         pass
 
+    def close(self):
+        pass
+
 @pytest.fixture
 def client():
     return TestClient(app, raise_server_exceptions=False)

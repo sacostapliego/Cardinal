@@ -90,7 +90,13 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     url = f"https://{BUCKET_NAME}.s3.amazonaws.com/{s3_path}"
     return url
 
-def image_response(s3_object: dict) -> Response:
+# A URL carrying ?t= changes whenever the image does (the token is derived from
+# the stored file), so the browser can keep it. One without a token, such as a
+# profile picture, keeps its URL across uploads and must be re-checked sooner.
+VERSIONED_IMAGE_MAX_AGE = 24 * 60 * 60
+UNVERSIONED_IMAGE_MAX_AGE = 5 * 60
+
+def image_response(s3_object: dict, versioned: bool = False) -> Response:
     """
     Turn an S3 get_object result into a response. Objects uploaded before
     validation existed can hold anything, so a stored type that is not an image is
@@ -104,7 +110,11 @@ def image_response(s3_object: dict) -> Response:
     return Response(
         content=s3_object['Body'].read(),
         media_type=content_type,
-        headers={'X-Content-Type-Options': 'nosniff'}
+        headers={
+            'X-Content-Type-Options': 'nosniff',
+            # private: a private list's photo must not sit in a shared cache
+            'Cache-Control': f'private, max-age={VERSIONED_IMAGE_MAX_AGE if versioned else UNVERSIONED_IMAGE_MAX_AGE}',
+        }
     )
 
 def image_token(url: Optional[str]) -> Optional[str]:
@@ -125,6 +135,35 @@ def image_token(url: Optional[str]) -> Optional[str]:
 def image_token_matches(url: Optional[str], token: Optional[str]) -> bool:
     expected = image_token(url)
     return bool(expected and token) and hmac.compare_digest(expected, token)
+
+def copy_file_in_s3(url: str, folder: str = '') -> str:
+    """
+    Copy an already-stored image to a new key and return the new URL.
+
+    A copied item gets its own file rather than sharing the original's, because
+    deleting an item deletes its image - a shared file would vanish from the
+    other item too. The copy happens inside S3, so the bytes never pass through
+    the API.
+    """
+    prefix = f"https://{BUCKET_NAME}.s3.amazonaws.com/"
+    if not url.startswith(prefix):
+        raise ValueError('Not an image in this bucket')
+
+    source_key = url[len(prefix):]
+    extension = source_key.rsplit('.', 1)[-1] if '.' in source_key else 'png'
+    unique_filename = f"{uuid.uuid4().hex}.{extension}"
+    new_key = f"{folder}/{unique_filename}" if folder else unique_filename
+
+    try:
+        s3_client.copy_object(
+            Bucket=BUCKET_NAME,
+            Key=new_key,
+            CopySource={'Bucket': BUCKET_NAME, 'Key': source_key},
+        )
+    except ClientError as e:
+        raise Exception(f"AWS S3 error: {str(e)}")
+
+    return f"{prefix}{new_key}"
 
 def delete_file_from_s3(url: str) -> bool:
     """

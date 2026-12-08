@@ -53,6 +53,7 @@ function AllClaimedItemsPage() {
         price: item.price,
         image: item.image,
         image_token: item.image_token,
+        image_fit: item.image_fit,
         owner_name: item.owner_name,
         color: item.wishlist_color,
         wishlist_id: item.wishlist_id,

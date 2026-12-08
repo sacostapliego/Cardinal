@@ -1,7 +1,9 @@
-import { Box, SimpleGrid, Image, Text, VStack, HStack } from '@chakra-ui/react'
+import { Box, SimpleGrid, Text, VStack, HStack } from '@chakra-ui/react'
 import { useMemo } from 'react'
 import { COLORS } from '../../styles/common'
 import { itemImageUrl } from '../../utils/imageUrls'
+import { ItemImage } from '../common/ItemImage'
+import type { ImageFit } from '../../types/types'
 import getLightColor from '../common/getLightColor'
 import { getPriorityColor } from '../common/getPriorityColor'
 
@@ -11,6 +13,7 @@ export interface WishlistItem {
   id: string
   name: string
   image?: string
+  image_fit?: ImageFit
   price?: number
   priority: number
   created_at?: string
@@ -148,7 +151,7 @@ export function SimpleGridView({
                   justifyContent="center"
                   overflow="hidden"
                 >
-                  <Image p={compact ? 2 : 4} src={imgSrc} alt={item.name} maxW="100%" maxH="100%" objectFit="contain" />
+                  <ItemImage p={compact ? 2 : 4} src={imgSrc} alt={item.name} fit={item.image_fit} />
                 </Box>
                 <VStack align="start" p={compact ? 2 : 3} gap={1}>
                   <Text color="white" fontWeight="semibold" fontSize={compact ? 'xs' : 'sm'} lineClamp={2}>

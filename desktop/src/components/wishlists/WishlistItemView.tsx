@@ -1,7 +1,9 @@
-import { Box, Image, Text, HStack, VStack, Stack } from '@chakra-ui/react'
+import { Box, Text, HStack, VStack, Stack } from '@chakra-ui/react'
 import { useMemo } from 'react'
 import { COLORS } from '../../styles/common'
 import { itemImageUrl } from '../../utils/imageUrls'
+import { ItemImage } from '../common/ItemImage'
+import type { ImageFit } from '../../types/types'
 import getLightColor from '../common/getLightColor'
 import { getPriorityColor } from '../common/getPriorityColor'
 import { LuCheck } from 'react-icons/lu'
@@ -12,6 +14,7 @@ export interface WishlistItem {
   id: string
   name: string
   image?: string
+  image_fit?: ImageFit
   price?: number
   priority: number
   created_at?: string
@@ -202,7 +205,7 @@ export function WishlistItemView({
                   justifyContent="center"
                   overflow="hidden"
                 >
-                  <Image p={compact ? 1 : { base: 1, md: 2 }} src={imgSrc} alt={item.name} maxW="100%" maxH="100%" objectFit="contain" />
+                  <ItemImage p={compact ? 1 : { base: 1, md: 2 }} src={imgSrc} alt={item.name} fit={item.image_fit} />
                 </Box>
               )}
 

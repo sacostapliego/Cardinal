@@ -46,6 +46,8 @@ interface ClaimedItem {
   description?: string | null
   price?: number | null
   image?: string
+  image_token?: string | null
+  image_fit?: ClaimedItemResponse['image_fit']
   owner_name: string
   color?: string
   wishlist_id?: string
@@ -131,6 +133,7 @@ function HomePage() {
           price: item.price,
           image: item.image,
           image_token: item.image_token,
+          image_fit: item.image_fit,
           owner_name: item.owner_name,
           color: item.wishlist_color,
           wishlist_id: item.wishlist_id,

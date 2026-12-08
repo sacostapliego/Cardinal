@@ -346,12 +346,14 @@ def get_wishlist_thumbnail(
     ):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
 
+    thumbnail_url = db_wishlist.thumbnail_image
+    # Hand the connection back before the download, as the item image route does
+    db.close()
+
     try:
-        s3_key = db_wishlist.thumbnail_image.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-
+        s3_key = thumbnail_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
         s3_response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-
-        return image_response(s3_response)
+        return image_response(s3_response, versioned=bool(t))
 
     except Exception as e:
         print(f"Error retrieving wishlist thumbnail: {str(e)}")

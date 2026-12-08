@@ -14,14 +14,17 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from models.wishlist import Wishlist
 from models.base import get_db
-from models.item import WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest
+from models.item import (
+    WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest,
+    CopyItemsRequest
+)
 from middleware.auth import get_current_user, get_current_user_optional
 from services.guest_session import get_guest_token, resolve_guest_session
 from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
     upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches,
-    read_image_upload, s3_client
+    read_image_upload, s3_client, copy_file_in_s3
 )
 from services.scraper import scrape_url
 
@@ -148,6 +151,12 @@ def _own_wishlist_id(
 
     return wishlist_uuid
 
+IMAGE_FITS = ('contain', 'cover')
+
+def _validate_image_fit(image_fit: Optional[str]) -> None:
+    if image_fit is not None and image_fit not in IMAGE_FITS:
+        raise HTTPException(status_code=400, detail='Image fit must be contain or cover')
+
 def _validate_contribution_fields(
     is_contribution: bool,
     owner_seed_amount: Optional[float]
@@ -184,6 +193,7 @@ async def create_wishlist_item(
     # shows a running total instead of a progress bar.
     is_contribution: bool = Form(False),
     owner_seed_amount: Optional[float] = Form(None),
+    image_fit: str = Form('contain'),
     # current_user/database session
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -191,6 +201,7 @@ async def create_wishlist_item(
     try:
         _validate_contribution_fields(is_contribution, owner_seed_amount)
         _validate_item_url(url)
+        _validate_image_fit(image_fit)
 
         # process wishlist id
         wishlist_id = _own_wishlist_id(db, wishlist_id, current_user)
@@ -211,7 +222,8 @@ async def create_wishlist_item(
             "wishlist_id": wishlist_id,
             "image": image_url,
             "is_contribution": is_contribution,
-            "owner_seed_amount": owner_seed_amount
+            "owner_seed_amount": owner_seed_amount,
+            "image_fit": image_fit
         }
         
         db_item = WishListItem(
@@ -327,6 +339,7 @@ async def update_wishlist_item(
     image: Optional[UploadFile] = File(None),
     is_contribution: Optional[bool] = Form(None),
     owner_seed_amount: Optional[float] = Form(None),
+    image_fit: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -339,6 +352,7 @@ async def update_wishlist_item(
         raise HTTPException(status_code=404, detail='Item not found')
     
     _validate_item_url(url)
+    _validate_image_fit(image_fit)
 
     # Process wishlist_id
     wishlist_uuid = _own_wishlist_id(db, wishlist_id, current_user)
@@ -358,6 +372,8 @@ async def update_wishlist_item(
         db_item.priority = priority
     if wishlist_uuid is not None:
         db_item.wishlist_id = wishlist_uuid
+    if image_fit is not None:
+        db_item.image_fit = image_fit
 
     # Contribution mode, after the simple fields because switching it has
     # conditions the others do not.
@@ -395,6 +411,83 @@ async def update_wishlist_item(
 
     db.refresh(db_item)
     return serialize_item(db_item, viewer_user_id=uuid.UUID(current_user["user_id"]))
+
+''' Copy items onto another list '''
+@router.post('/copy', response_model=List[WishListItemResponse])
+def copy_items_to_wishlist(
+    request: CopyItemsRequest,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Copy some of the caller's items onto another of their lists, e.g. carrying
+    last year's birthday list into this Christmas.
+
+    A copy, not a move: the original list keeps its history. Only what the owner
+    wrote comes across - name, notes, price, link, priority, photo and the
+    contribution setting. Claims and pledges belong to the original item and
+    stay with it, so the copy always starts unclaimed with nothing chipped in.
+    Leaving them out also means a copy can never tell a blind owner anything.
+    """
+    target_id = _own_wishlist_id(db, str(request.wishlist_id), current_user)
+
+    # Only the caller's own items. Anything else is skipped exactly like an id
+    # that does not exist, so this cannot be used to probe other people's items.
+    item_ids = list(dict.fromkeys(request.item_ids))
+    sources = db.query(WishListItem).filter(
+        WishListItem.id.in_(item_ids),
+        WishListItem.user_id == current_user["user_id"]
+    ).all()
+
+    if not sources:
+        raise HTTPException(status_code=404, detail='No items to copy')
+
+    # Keep the order the client sent, which is the order the owner sees
+    position = {item_id: i for i, item_id in enumerate(item_ids)}
+    sources.sort(key=lambda item: position[item.id])
+
+    copied_images = []
+    copies = []
+    try:
+        for source in sources:
+            image_url = None
+            if source.image:
+                try:
+                    image_url = copy_file_in_s3(source.image, folder="wishlist_images")
+                    copied_images.append(image_url)
+                except Exception as e:
+                    # An old image that cannot be copied should not stop the
+                    # rest; the copy just arrives without a photo.
+                    print(f"Could not copy image for item {source.id}: {str(e)}")
+
+            copy = WishListItem(
+                user_id=source.user_id,
+                wishlist_id=target_id,
+                name=source.name,
+                description=source.description,
+                price=source.price,
+                url=source.url,
+                image=image_url,
+                image_fit=source.image_fit or 'contain',
+                priority=source.priority or 0,
+                is_purchased=False,
+                is_contribution=bool(source.is_contribution),
+                owner_seed_amount=source.owner_seed_amount if source.is_contribution else None,
+            )
+            db.add(copy)
+            copies.append(copy)
+
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        for url in copied_images:
+            delete_file_from_s3(url)
+        print(f"Error copying items: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error copying items")
+
+    for copy in copies:
+        db.refresh(copy)
+    return serialize_items(copies, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
 ''' Delete an item '''
 @router.delete('/{item_id}', response_model=dict)
@@ -478,17 +571,18 @@ def get_item_image(
     ):
         # The same answer as a missing item, so a probe learns nothing
         raise HTTPException(status_code=404, detail="Item image not found")
-    
-    try:
-        # Extract the key from the URL
-        # Format: https://bucket-name.s3.amazonaws.com/wishlist_images/image-id.jpg
-        s3_key = item.image.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        
-        # Get the object from S3
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
 
-        # Return the image with proper content type
-        return image_response(response)
+    image_url = item.image
+    # Hand the connection back before the download. A list page loads every
+    # photo at once, and holding a connection per photo for the whole S3 fetch
+    # used up the database pooler's 15 connections.
+    db.close()
+
+    try:
+        # Format: https://bucket-name.s3.amazonaws.com/wishlist_images/image-id.jpg
+        s3_key = image_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
+        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
+        return image_response(response, versioned=bool(t))
 
     except Exception as e:
         print(f"Error retrieving item image: {str(e)}")
@@ -669,6 +763,7 @@ def get_my_claimed_items(
             "price": item.price,
             "image": item.image,
             "image_token": image_token(item.image),
+            "image_fit": item.image_fit or 'contain',
             "owner_id": str(item.user_id),
             "owner_name": owner.name if owner and owner.name else owner.username if owner else "Unknown",
             "wishlist_id": str(item.wishlist_id) if item.wishlist_id else None,

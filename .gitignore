@@ -2,3 +2,4 @@
 /.vscode
 # Agent worktrees (settings.json here is still tracked on purpose)
 .claude/worktrees/
+.DS_Store
