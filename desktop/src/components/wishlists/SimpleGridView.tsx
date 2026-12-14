@@ -1,7 +1,7 @@
 import { Box, SimpleGrid, Text, VStack, HStack } from '@chakra-ui/react'
 import { useMemo } from 'react'
 import { COLORS } from '../../styles/common'
-import { itemImageUrl } from '../../utils/imageUrls'
+import { itemSmallImageUrl } from '../../utils/imageUrls'
 import { ItemImage } from '../common/ItemImage'
 import type { ImageFit } from '../../types/types'
 import getLightColor from '../common/getLightColor'
@@ -88,7 +88,7 @@ export function SimpleGridView({
     if (resolved != null && resolved !== '') {
       return resolved
     }
-    return itemImageUrl(item)
+    return itemSmallImageUrl(item)
   }
 
   const handleItemClick = (item: WishlistItem) => {

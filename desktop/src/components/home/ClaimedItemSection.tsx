@@ -3,7 +3,7 @@
 import { Box, Heading, HStack, Button, Text, VStack } from '@chakra-ui/react'
 import { FaChevronRight } from 'react-icons/fa'
 import { COLORS } from '../../styles/common'
-import { itemImageUrl } from '../../utils/imageUrls'
+import { itemSmallImageUrl } from '../../utils/imageUrls'
 import { SnapCarouselRow } from '../common/SnapCarouselRow'
 import { ClaimedItemCard, type ClaimedItem, type ClaimedItemCardProps } from '../items/ClaimedItemCard'
 
@@ -98,7 +98,7 @@ export function ClaimedItemsSection({
     if (custom != null && custom !== '') {
       return custom
     }
-    return itemImageUrl(item)
+    return itemSmallImageUrl(item)
   }
 
   /**

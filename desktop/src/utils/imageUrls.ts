@@ -8,12 +8,25 @@ import { API_URL } from '../services/api'
 const withToken = (url: string, token?: string | null) =>
   token ? `${url}?t=${encodeURIComponent(token)}` : url
 
-export const itemImageUrl = (item: {
+type ItemWithImage = {
   id?: string
   image?: string | null
   image_token?: string | null
-}): string =>
+}
+
+/** The full photo, for the item page and the edit form. */
+export const itemImageUrl = (item: ItemWithImage): string =>
   item.id && item.image ? withToken(`${API_URL}wishlist/${item.id}/image`, item.image_token) : ''
+
+/**
+ * A small copy (512px at most), for rows, grids and cards. Photos uploaded
+ * before small copies existed get the full photo from the same URL until one is
+ * made, so this is always safe to use.
+ */
+export const itemSmallImageUrl = (item: ItemWithImage): string => {
+  const url = itemImageUrl(item)
+  return url ? `${url}${url.includes('?') ? '&' : '?'}size=small` : ''
+}
 
 export const wishlistThumbnailUrl = (wishlist: {
   id?: string

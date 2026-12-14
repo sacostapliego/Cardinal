@@ -1,7 +1,7 @@
 import { Box, Text, HStack, VStack, Stack } from '@chakra-ui/react'
 import { useMemo } from 'react'
 import { COLORS } from '../../styles/common'
-import { itemImageUrl } from '../../utils/imageUrls'
+import { itemSmallImageUrl } from '../../utils/imageUrls'
 import { ItemImage } from '../common/ItemImage'
 import type { ImageFit } from '../../types/types'
 import getLightColor from '../common/getLightColor'
@@ -108,7 +108,7 @@ export function WishlistItemView({
   const resolveImageSrc = (item: WishlistItem) => {
     const resolved = resolveItemImageUrl?.(item)
     if (resolved != null && resolved !== '') return resolved
-    return itemImageUrl(item)
+    return itemSmallImageUrl(item)
   }
 
   /*

@@ -31,12 +31,9 @@ function ItemPage({ wishlistId, itemId }: ItemPageProps) {
 
   const { isLoggedIn, user } = useAuth()
   const back = useBackNavigation(`/wishlist/${wishlistId}`)
-  const isPublicView = !isLoggedIn
-
   const { item, wishlistColor, wishlistInfo, isLoading, error, isOwner, refetchItemData: refetchData } = useItemDetail(
     itemId,
     wishlistId,
-    isPublicView,
     user?.id
   )
 

@@ -79,6 +79,16 @@ export interface WishlistItem {
   image_fit?: ImageFit
 }
 
+/** GET /wishlist/{id}/view: what the item page draws, in one request. */
+export interface ItemView {
+  item: WishlistItem
+  wishlist_id: string
+  wishlist_title: string
+  wishlist_color?: string | null
+  owner_name?: string | null
+  is_owner: boolean
+}
+
 export type ImageFit = 'contain' | 'cover'
 
 /** One person's pledge toward a contribution item. */

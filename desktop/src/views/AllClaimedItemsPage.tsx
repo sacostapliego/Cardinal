@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { wishlistAPI, type ClaimedItemResponse } from '../services/wishlist'
 import { isWishlistActive } from '../utils/wishlistUtils'
 import { COLORS } from '../styles/common'
-import { itemImageUrl } from '../utils/imageUrls'
+import { itemSmallImageUrl } from '../utils/imageUrls'
 import { ClaimedItemCard, type ClaimedItem } from '../components/items/ClaimedItemCard'
 import { BackButton } from '../components/common/BackButton'
 
@@ -67,7 +67,7 @@ function AllClaimedItemsPage() {
     }
   }
 
-  const getImageUrl = (item: ClaimedItem) => itemImageUrl(item)
+  const getImageUrl = (item: ClaimedItem) => itemSmallImageUrl(item)
 
   const activeItems = items.filter(item => isWishlistActive(item.wishlist_due_date))
   const inactiveItems = items.filter(item => !isWishlistActive(item.wishlist_due_date))

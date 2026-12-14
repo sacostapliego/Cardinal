@@ -3,6 +3,7 @@ import { guestHeaders } from "./guestSession";
 import type { 
   Wishlist, 
   WishlistItem, 
+  ItemView,
   CreateItemData, 
   UpdateItemData,
   ScrapedItemData,
@@ -259,6 +260,19 @@ export const wishlistAPI = {
     }
   },
   
+  /**
+   * Everything the item page draws, in one request: the item, its list's title
+   * and colour, the owner's name and whether the viewer owns it. Works signed in
+   * or as a guest; the guest header lets a guest see their own claim.
+   */
+  getItemView: async (itemId: string, wishlistId: string): Promise<ItemView> => {
+    const response = await api.get(`/wishlist/${itemId}/view`, {
+      params: { wishlist_id: wishlistId },
+      headers: guestHeaders(wishlistId),
+    });
+    return response.data;
+  },
+
   getWisihlistItem: async (itemId: string): Promise<WishlistItem> => {
     try {
       const response = await api.get(`/wishlist/${itemId}`);

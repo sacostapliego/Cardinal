@@ -53,6 +53,10 @@ export const useWishlistDetail = (
         const fetchedItems = await fetchItems(wishlistId)
         setItems(fetchedItems)
       } else {
+        // Ask for the items alongside the list rather than after it; the two do
+        // not depend on each other. fetchItems never rejects, so an unused
+        // result (the list failed to load) is simply dropped.
+        const itemsRequest = fetchItems(wishlistId)
         let fetchedWishlist: Wishlist | null = null
 
         try {
@@ -76,8 +80,7 @@ export const useWishlistDetail = (
 
         if (fetchedWishlist) {
           setWishlist(fetchedWishlist)
-          const fetchedItems = await fetchItems(wishlistId)
-          setItems(fetchedItems)
+          setItems(await itemsRequest)
         }
       }
     } catch (err) {
