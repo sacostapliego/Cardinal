@@ -14,6 +14,7 @@ from models.saved_wishlist import SavedWishlist
 from middleware.auth import get_current_user
 from models.user import User
 
+from services.item_counts import item_counts
 from services.s3_service import (
     upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches, s3_client
 )
@@ -120,14 +121,8 @@ def get_wishlists(
         Wishlist.user_id == current_user["user_id"]
     ).offset(skip).limit(limit).all()
 
-    result = []
-    for wishlist in wishlists:
-        item_count = db.query(func.count(WishListItem.id)).filter(
-            WishListItem.wishlist_id == wishlist.id
-        ).scalar() or 0
-        result.append(build_wishlist_response(wishlist, item_count))
-
-    return result
+    counts = item_counts(db, (wishlist.id for wishlist in wishlists))
+    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/{wishlist_id}', response_model=WishlistResponse)
 def get_wishlist(
@@ -296,14 +291,8 @@ def get_user_wishlists(
         Wishlist.is_public == True
     ).offset(skip).limit(limit).all()
 
-    result = []
-    for wishlist in wishlists:
-        item_count = db.query(func.count(WishListItem.id)).filter(
-            WishListItem.wishlist_id == wishlist.id
-        ).scalar() or 0
-        result.append(build_wishlist_response(wishlist, item_count))
-
-    return result
+    counts = item_counts(db, (wishlist.id for wishlist in wishlists))
+    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/public/{wishlist_id}', response_model=WishlistResponse)
 def get_public_wishlist(

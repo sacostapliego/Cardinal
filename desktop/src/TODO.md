@@ -69,19 +69,10 @@ Every change is phone-only (`mdDown` / `base`) — desktop stays as it is.
 
 ### December 2026
 - [ ] **Back / next arrows on the item page** (on hold) — see the plan below.
-- [x] **Faster item page** — opening an item from its list now draws at once from the items the list
-  already loaded (`utils/itemCache.ts`), then refreshes quietly. A refetch (after a claim or an edit)
-  no longer blanks the page to "Loading...". This is also what the arrows will need.
-- [x] **Phone zooming into form fields** — iOS zooms on any field under 16px and never zooms back.
-  Fields are now 16px on touch screens (`App.css`); desktop keeps 14px, pinch-zoom still works.
-- [x] **Cropping photos** — the iOS photo picker's crop cannot be used from a website (Safari hands
-  over the original file; only a native app can ask for an edited one). Instead there's an
-  **Adjust** button under the item photo, for new and already-saved photos: drag to move, pinch or
-  slide to zoom, and zoom out to fit the whole photo.
-- [x] **Copy items to another list** — list menu → Select Items → **Copy to…**. A copy, not a move:
-  the old list keeps them, the copies start unclaimed with no pledges, and each gets its own photo.
-- [x] **Whole photo / Fill square** — chosen under the photo when adding or editing an item.
-  Needs `backend/supabase/migrations_v3_007_item_image_fit.sql` run **before** the backend deploys.
+- [ ] **Small photo copies for old photos** — push the backend commit first and wait for Render, then
+  the frontend; then run `backend/scripts/make_small_photos.py` (`--dry-run` first). Steps and a
+  check-by-hand list in `design/backend/improving-performance.md`.
+- [ ] **Move the backend to Fly.io** (January) — `design/backend/fly-migration.md`.
 
 Check by hand:
 - iPhone: tap each field in Add Item — no zoom; pinch-zoom on the page still works

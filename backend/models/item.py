@@ -149,6 +149,15 @@ class WishListItemResponse(WishListItemBase):
     
     model_config = ConfigDict(from_attributes=True)
     
+class ItemViewResponse(BaseModel):
+    """What the item page draws: the item plus the little it shows of its list."""
+    item: WishListItemResponse
+    wishlist_id: uuid.UUID
+    wishlist_title: str
+    wishlist_color: Optional[str] = None
+    owner_name: Optional[str] = None
+    is_owner: bool = False
+
 class ScrapeRequest(BaseModel):
     url: HttpUrl
 

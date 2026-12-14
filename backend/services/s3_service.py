@@ -6,8 +6,9 @@ import os
 import uuid
 from typing import Optional, Tuple
 from fastapi import HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from botocore.exceptions import ClientError
-from PIL import Image
+from PIL import Image, ImageOps
 
 s3_client = boto3.client(
     's3',
@@ -17,6 +18,8 @@ s3_client = boto3.client(
 )
 
 BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
+# Every stored image URL starts with this; the rest is the object's key.
+BUCKET_URL_PREFIX = f"https://{BUCKET_NAME}.s3.amazonaws.com/"
 
 # The client compresses to 2 MB at most; this leaves room for the larger PNG that
 # background removal hands back.
@@ -64,9 +67,13 @@ async def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
 
     return content, image_format
 
-async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
+async def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool = False) -> str:
     """
-    Upload an image to S3 and return the URL
+    Upload an image to S3 and return the URL.
+
+    small_copy also stores a small version beside it, for item photos: rows and
+    grids show them at 40-250px, so sending the full photo wastes most of the
+    bytes. See design/backend/improving-performance.md.
     """
     file_content, image_format = await read_image_upload(file)
     extension, content_type = IMAGE_FORMATS[image_format]
@@ -76,8 +83,9 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     s3_path = f"{folder}/{unique_filename}" if folder else unique_filename
 
     try:
-        # Upload to S3
-        s3_client.put_object(
+        # boto3 blocks, so it runs on a worker thread rather than the event loop
+        await run_in_threadpool(
+            s3_client.put_object,
             Bucket=BUCKET_NAME,
             Key=s3_path,
             Body=file_content,
@@ -86,14 +94,79 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     except ClientError as e:
         raise Exception(f"AWS S3 error: {str(e)}")
 
+    if small_copy:
+        await run_in_threadpool(store_small_image, s3_path, file_content)
+
     # Generate URL
-    url = f"https://{BUCKET_NAME}.s3.amazonaws.com/{s3_path}"
+    url = f"{BUCKET_URL_PREFIX}{s3_path}"
     return url
 
-# A URL carrying ?t= changes whenever the image does (the token is derived from
-# the stored file), so the browser can keep it. One without a token, such as a
-# profile picture, keeps its URL across uploads and must be re-checked sooner.
-VERSIONED_IMAGE_MAX_AGE = 24 * 60 * 60
+# Small copies ----------------------------------------------------------------
+
+# Longest side of the small copy. The largest tile is about 250 CSS pixels, so
+# this stays sharp on a 2x screen.
+SMALL_IMAGE_SIDE = 512
+SMALL_IMAGE_QUALITY = 80
+
+def s3_key(url: str) -> str:
+    """The object key of a URL stored for an image in this bucket."""
+    if not url.startswith(BUCKET_URL_PREFIX):
+        raise ValueError('Not an image in this bucket')
+    return url[len(BUCKET_URL_PREFIX):]
+
+def small_key(key: str) -> str:
+    """
+    Where the small copy of `key` lives. Derived from the original's key rather
+    than stored in the database, so no migration is needed and an image without
+    one simply falls back to the original.
+    """
+    stem = key.rsplit('.', 1)[0]
+    return f"small/{stem}.webp"
+
+def make_small_image(content: bytes) -> bytes:
+    """A WebP no larger than SMALL_IMAGE_SIDE on either side."""
+    with Image.open(io.BytesIO(content), formats=tuple(IMAGE_FORMATS)) as image:
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ValueError('Image dimensions are too large')
+        # Lets a JPEG decode at a fraction of its size, which is most of the cost
+        image.draft('RGB', (SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE))
+        # Older uploads may rely on EXIF to stand the right way up; the copy
+        # drops EXIF, so turn the pixels instead
+        small = ImageOps.exif_transpose(image)
+        has_alpha = small.mode in ('RGBA', 'LA', 'PA') or (
+            small.mode == 'P' and 'transparency' in small.info
+        )
+        small = small.convert('RGBA' if has_alpha else 'RGB')
+        small.thumbnail((SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), Image.Resampling.LANCZOS)
+
+        output = io.BytesIO()
+        small.save(output, format='WEBP', quality=SMALL_IMAGE_QUALITY, method=4)
+        return output.getvalue()
+
+def store_small_image(key: str, content: bytes) -> bool:
+    """
+    Make and store the small copy of an image already in the bucket. Never
+    raises: without a small copy the full image is served instead, so a failure
+    here must not fail the upload.
+    """
+    try:
+        s3_client.put_object(
+            Bucket=BUCKET_NAME,
+            Key=small_key(key),
+            Body=make_small_image(content),
+            ContentType='image/webp'
+        )
+        return True
+    except Exception as e:
+        print(f"Could not store small image for {key}: {str(e)}")
+        return False
+
+# A URL carrying ?t= never changes what it points at: a new photo is stored
+# under a new key, and the token is derived from that key, so the URL changes
+# with it. The browser can keep it for a year and never re-check (immutable).
+# One without a token, such as a profile picture, keeps its URL across uploads
+# and must be re-checked sooner.
+VERSIONED_IMAGE_MAX_AGE = 365 * 24 * 60 * 60
 UNVERSIONED_IMAGE_MAX_AGE = 5 * 60
 
 def image_response(s3_object: dict, versioned: bool = False) -> Response:
@@ -113,7 +186,10 @@ def image_response(s3_object: dict, versioned: bool = False) -> Response:
         headers={
             'X-Content-Type-Options': 'nosniff',
             # private: a private list's photo must not sit in a shared cache
-            'Cache-Control': f'private, max-age={VERSIONED_IMAGE_MAX_AGE if versioned else UNVERSIONED_IMAGE_MAX_AGE}',
+            'Cache-Control': (
+                f'private, max-age={VERSIONED_IMAGE_MAX_AGE}, immutable' if versioned
+                else f'private, max-age={UNVERSIONED_IMAGE_MAX_AGE}'
+            ),
         }
     )
 
@@ -143,13 +219,9 @@ def copy_file_in_s3(url: str, folder: str = '') -> str:
     A copied item gets its own file rather than sharing the original's, because
     deleting an item deletes its image - a shared file would vanish from the
     other item too. The copy happens inside S3, so the bytes never pass through
-    the API.
+    the API. Its small copy comes along when there is one.
     """
-    prefix = f"https://{BUCKET_NAME}.s3.amazonaws.com/"
-    if not url.startswith(prefix):
-        raise ValueError('Not an image in this bucket')
-
-    source_key = url[len(prefix):]
+    source_key = s3_key(url)
     extension = source_key.rsplit('.', 1)[-1] if '.' in source_key else 'png'
     unique_filename = f"{uuid.uuid4().hex}.{extension}"
     new_key = f"{folder}/{unique_filename}" if folder else unique_filename
@@ -163,21 +235,28 @@ def copy_file_in_s3(url: str, folder: str = '') -> str:
     except ClientError as e:
         raise Exception(f"AWS S3 error: {str(e)}")
 
-    return f"{prefix}{new_key}"
+    try:
+        s3_client.copy_object(
+            Bucket=BUCKET_NAME,
+            Key=small_key(new_key),
+            CopySource={'Bucket': BUCKET_NAME, 'Key': small_key(source_key)},
+        )
+    except ClientError:
+        # The original has no small copy yet; the copy falls back the same way
+        pass
+
+    return f"{BUCKET_URL_PREFIX}{new_key}"
 
 def delete_file_from_s3(url: str) -> bool:
     """
-    Delete a file from S3 using its URL
+    Delete a file from S3 using its URL, and its small copy if it has one.
+    S3 answers a delete of a missing key with success, so images that never had
+    a small copy need no special case.
     """
     try:
-        # Extract the key from the URL
-        key = url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-
-        # Delete the object
-        s3_client.delete_object(
-            Bucket=BUCKET_NAME,
-            Key=key
-        )
+        key = s3_key(url)
+        s3_client.delete_object(Bucket=BUCKET_NAME, Key=key)
+        s3_client.delete_object(Bucket=BUCKET_NAME, Key=small_key(key))
         return True
     except Exception:
         return False

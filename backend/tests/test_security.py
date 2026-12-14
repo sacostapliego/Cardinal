@@ -569,7 +569,8 @@ def test_a_list_delete_removes_its_images_after_the_commit(client, use_db, s3):
     response = client.delete(f'/wishlists/{wishlist.id}', headers=bearer(user))
     assert response.status_code == 200
     assert db.committed
-    assert s3.delete_object.call_count == 2
+    # two images, each with its small copy
+    assert s3.delete_object.call_count == 4
 
 def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
     user = make_user(
@@ -580,7 +581,8 @@ def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
     use_db(user)
     response = client.delete(f'/users/{USER_ID}', headers=bearer(user))
     assert response.status_code == 200
-    assert s3.delete_object.call_count == 2
+    # two images, each with its small copy
+    assert s3.delete_object.call_count == 4
 
 # Guest sessions -------------------------------------------------------------
 

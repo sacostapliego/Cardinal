@@ -24,3 +24,10 @@ Target) have no public product API, so this only helps a handful of stores.
 "Share to app" in `backend/TODO.md` covers far more of them.
 
 API keys would go in Render environment variables, never in the repo.
+
+## Serving photos without the API
+
+Every photo is fetched by the backend from S3 and passed on to the browser.
+Signing the S3 key into the URL would take the database out of that; CloudFront
+signed URLs would take the backend out entirely, while keeping browser caching
+and making leaked links expire. See `backend/serving-photos-directly.md`.

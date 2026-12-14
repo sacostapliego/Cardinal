@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from sqlalchemy.orm import joinedload, selectinload
 from fastapi.concurrency import run_in_threadpool
-from typing import List, Optional
+from typing import List, Literal, Optional
 from urllib.parse import urlsplit
+from botocore.exceptions import ClientError
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 
@@ -16,7 +17,7 @@ from models.wishlist import Wishlist
 from models.base import get_db
 from models.item import (
     WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest,
-    CopyItemsRequest
+    CopyItemsRequest, ItemViewResponse
 )
 from middleware.auth import get_current_user, get_current_user_optional
 from services.guest_session import get_guest_token, resolve_guest_session
@@ -24,7 +25,7 @@ from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
     upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches,
-    read_image_upload, s3_client, copy_file_in_s3
+    read_image_upload, s3_client, copy_file_in_s3, s3_key, small_key
 )
 from services.scraper import scrape_url
 
@@ -209,7 +210,7 @@ async def create_wishlist_item(
         # handle image upload if provided
         image_url = None
         if image:
-            image_url = await upload_file_to_s3(image, folder="wishlist_images")
+            image_url = await upload_file_to_s3(image, folder="wishlist_images", small_copy=True)
 
         # create item
         item_data = {
@@ -299,6 +300,61 @@ def get_items_by_wishlist(
     ).all()
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
+
+""" Everything the item page needs, in one request """
+@router.get('/{item_id}/view', response_model=ItemViewResponse)
+def read_item_view(
+    item_id: uuid.UUID,
+    wishlist_id: Optional[uuid.UUID] = Query(None),
+    current_user: Optional[dict] = Depends(get_current_user_optional),
+    guest_token: Optional[str] = Depends(get_guest_token),
+    db: Session = Depends(get_db)
+):
+    """
+    The item, its list's title and colour, the owner's name and whether the
+    viewer is the owner. The item page used to piece this together from two to
+    five requests made one after another; see
+    design/backend/improving-performance.md.
+
+    Open to the list's owner, and to anyone when the list is shared - the same
+    rule as the list's own routes. Everything else is a 404, as is an item that
+    is not on `wishlist_id` when one is given, so a probe learns nothing.
+    """
+    item = db.query(WishListItem).options(
+        joinedload(WishListItem.claimed_by_user),
+        joinedload(WishListItem.claimed_by_guest_session),
+        # the serializer needs the list's visibility_mode, and the page needs
+        # its title, colour and owner
+        joinedload(WishListItem.wishlist).joinedload(Wishlist.user),
+        selectinload(WishListItem.contributions)
+    ).filter(WishListItem.id == item_id).first()
+
+    wishlist = item.wishlist if item else None
+    viewer_user_id = uuid.UUID(current_user["user_id"]) if current_user else None
+    is_owner = bool(wishlist and viewer_user_id and wishlist.user_id == viewer_user_id)
+
+    if (
+        not wishlist
+        or (wishlist_id and wishlist.id != wishlist_id)
+        or not (is_owner or wishlist.is_public)
+    ):
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    guest_session = None if is_owner else resolve_guest_session(db, guest_token, wishlist.id)
+    owner = wishlist.user
+
+    return ItemViewResponse(
+        item=serialize_item(
+            item,
+            viewer_user_id=viewer_user_id,
+            viewer_guest_session_id=guest_session.id if guest_session else None
+        ),
+        wishlist_id=wishlist.id,
+        wishlist_title=wishlist.title,
+        wishlist_color=wishlist.color,
+        owner_name=(owner.name or owner.username) if owner else None,
+        is_owner=is_owner,
+    )
 
 """ Get a single item """
 @router.get('/{item_id}', response_model=WishListItemResponse)
@@ -401,7 +457,7 @@ async def update_wishlist_item(
     # goes only after the commit, so a failed commit keeps it too.
     replaced_image = None
     if image:
-        new_image_url = await upload_file_to_s3(image)
+        new_image_url = await upload_file_to_s3(image, small_copy=True)
         replaced_image = db_item.image
         db_item.image = new_image_url
 
@@ -553,11 +609,16 @@ def read_user_wishlist(
 def get_item_image(
     item_id: uuid.UUID,
     t: Optional[str] = Query(None),
+    size: Optional[Literal['small']] = Query(None),
     db: Session = Depends(get_db)
 ):
     """
     Get an item's image directly from S3. An item on a shared list is open to
     anyone, as the list is; any other needs the image_token sent with the item.
+
+    size=small serves the small copy made at upload, for rows and grids. An
+    image without one yet gets the full photo, cached only briefly so the small
+    copy is picked up once it exists.
     """
     item = db.query(WishListItem).options(
         joinedload(WishListItem.wishlist)
@@ -579,15 +640,24 @@ def get_item_image(
     db.close()
 
     try:
-        # Format: https://bucket-name.s3.amazonaws.com/wishlist_images/image-id.jpg
-        s3_key = image_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
+        key = s3_key(image_url)
+        if size == 'small':
+            try:
+                response = s3_client.get_object(Bucket=BUCKET_NAME, Key=small_key(key))
+                return image_response(response, versioned=bool(t))
+            except ClientError as e:
+                if e.response.get('Error', {}).get('Code') not in ('NoSuchKey', '404'):
+                    raise
+            response = s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
+            return image_response(response, versioned=False)
+
+        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
         return image_response(response, versioned=bool(t))
 
     except Exception as e:
         print(f"Error retrieving item image: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve item image")
-        
+
 """ Get items from a public wishlist without authentication """
 @router.get('/public/{wishlist_id}', response_model=List[WishListItemResponse])
 def read_public_wishlist_items(

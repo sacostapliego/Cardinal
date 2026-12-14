@@ -58,39 +58,13 @@ Render is deployed, a local backend can still be squeezed out.
   private lists' photos must stay private. See the token rules in
   `services/s3_service.py`.
 
-## Areas for improvement (toward the back / next arrows)
+## Areas for improvement
 
-The arrows need the next item, and its photo, to appear immediately. The
-frontend side has started: `desktop/src/utils/itemCache.ts` draws an item
-from the list's already-loaded data and refreshes in the background. What is
-still slow is mostly here, roughly in order of payoff:
+The item page's request chain, full-size photos in tiles, the per-list count
+queries and the cold-start question were dealt with in
+`improving-performance.md`. What remains:
 
-1. **The item page's request chain.** `useItemDetail` makes 2–4 requests one
-   after another: the viewer's lists (to tell owner from visitor), then the item
-   and list, and for a friend, also the friends' lists, the public list and the
-   whole public item list. One endpoint returning the item, its list's colour
-   and title, the owner's name and whether the viewer owns it would make this a
-   single round trip. That matters for any item opened from a shared link, since
-   the cache only helps when arriving from the list.
-2. **Photos travel through the API.** Every image is a database lookup, then an
-   S3 download into the backend, then a response to the browser. Signed S3 (or
-   CloudFront) URLs, issued alongside the item and valid for a while, would let
-   the browser fetch straight from S3. Access control stays the same (only
-   someone who was sent the item gets the URL), and the database drops out of
-   image loading entirely.
-3. **Full-size photos are used for small tiles.** Item photos are up to 1200px
-   and are shown at 40–200px in rows and grids. Storing a small version
-   (~300px) at upload time would cut list-page bytes many times over, and the
-   full version would only load on the item page. Preloading the next and
-   previous photos for the arrows is also cheap when they are small.
-4. **One count query per list.** `GET /friends/wishlists` and the saved-lists
-   route count each list's items in a loop (`routes/relationships.py`). A single
-   grouped count (`GROUP BY wishlist_id`) does it in one query however many
-   lists there are.
-5. **Cold starts.** If the Render plan spins the service down when idle, the
-   first request after a quiet period takes many seconds, and no amount of
-   caching hides that. Worth checking the plan before optimising anything else.
-
-With 1 and 2 done, plus the existing item cache, stepping through items with
-the arrows should only ever wait on a photo, and with 3 that photo is small
-and likely already preloaded.
+1. **Photos travel through the API.** Every image is a database lookup, then an
+   S3 download into the backend, then a response to the browser. See
+   `serving-photos-directly.md` for the two ways out, and why plain S3 signed
+   URLs would break browser caching.

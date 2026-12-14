@@ -93,7 +93,8 @@ def test_a_copy_gets_its_own_image_file(client, copy_db, s3):
     [copy] = db.added
     assert copy.image.startswith(f'{BUCKET}wishlist_images/')
     assert copy.image != source.image
-    s3.copy_object.assert_called_once()
+    # the photo, then its small copy
+    assert s3.copy_object.call_count == 2
 
 def test_nothing_to_copy_is_a_404(client, copy_db, s3):
     copy_db([])
