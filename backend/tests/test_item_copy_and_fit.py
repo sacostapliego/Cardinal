@@ -96,6 +96,19 @@ def test_a_copy_gets_its_own_image_file(client, copy_db, s3):
     # the photo, then its small copy
     assert s3.copy_object.call_count == 2
 
+def test_copies_keep_the_order_they_were_sent_in(client, copy_db, s3):
+    """Lists are read back by created_at, so equal times would shuffle them."""
+    first, second, third = (source_item(name=name) for name in ('a', 'b', 'c'))
+    db = copy_db([third, first, second])
+    client.post(
+        '/wishlist/copy',
+        headers=bearer(),
+        json={'item_ids': [str(i.id) for i in (first, second, third)], 'wishlist_id': str(uuid.uuid4())},
+    )
+    by_time = sorted(db.added, key=lambda copy: copy.created_at)
+    assert [copy.name for copy in by_time] == ['a', 'b', 'c']
+    assert len({copy.created_at for copy in db.added}) == 3
+
 def test_nothing_to_copy_is_a_404(client, copy_db, s3):
     copy_db([])
     response = client.post(

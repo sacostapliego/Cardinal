@@ -7,7 +7,7 @@ import { BackButton } from '../components/common/BackButton'
 import { useEffect, useState } from 'react'
 import { COLORS } from '../styles/common'
 import { useAuth } from '../context/AuthContext'
-import { API_URL } from '../services/api'
+import { profileImageUrl } from '../utils/imageUrls'
 import { SizeCards } from '../components/profile/SizeCards'
 import userAPI, { type PublicUserDetailsResponse } from '../services/user'
 import { friendsAPI, type FriendWishlistResponse } from '../services/friends'
@@ -134,7 +134,7 @@ function ProfilePage({ userId }: ProfilePageProps) {
     )
   }
 
-  const profileImage = target.id ? `${API_URL}users/${target.id}/profile-image` : null
+  const profileImage = target.id ? profileImageUrl(target.id) : null
   const displayName = target.name || target.username
 
   const sizeValues = {

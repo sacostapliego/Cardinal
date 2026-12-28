@@ -4,9 +4,9 @@ import hmac
 import io
 import os
 import uuid
-from typing import Optional, Tuple
-from fastapi import HTTPException, Response, UploadFile
-from fastapi.concurrency import run_in_threadpool
+from typing import Literal, Optional, Tuple
+from fastapi import HTTPException, Request, Response, UploadFile
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from PIL import Image, ImageOps
 
@@ -14,7 +14,9 @@ s3_client = boto3.client(
     's3',
     aws_access_key_id=os.getenv('AWS_ACCESS_KEY_ID'),
     aws_secret_access_key=os.getenv('AWS_SECRET_ACCESS_KEY'),
-    region_name=os.getenv('AWS_REGION')
+    region_name=os.getenv('AWS_REGION'),
+    # A page of images loads in parallel, one per worker thread. The default is 10.
+    config=Config(max_pool_connections=40)
 )
 
 BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
@@ -40,13 +42,13 @@ IMAGE_FORMATS = {
 # 'image/jpg' is not a real type, but older uploads stored whatever the client sent.
 SERVABLE_CONTENT_TYPES = {content_type for _, content_type in IMAGE_FORMATS.values()} | {'image/jpg'}
 
-async def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
+def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
     """
     Return the upload's bytes and its real Pillow format. The filename and content
     type both come from the client, so neither is trusted; the format is read from
     the bytes themselves.
     """
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
 
     if not content:
         raise HTTPException(status_code=400, detail='Image file is empty')
@@ -67,15 +69,19 @@ async def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
 
     return content, image_format
 
-async def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool = False) -> str:
+# ?size=small on the image routes
+ImageSize = Literal['small']
+
+def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool = False) -> str:
     """
-    Upload an image to S3 and return the URL.
+    Upload an image to S3 and return the URL. Waits on the network, so only call it
+    from a plain `def` route: in an `async def` one, every other request waits too.
 
     small_copy also stores a small version beside it, for item photos: rows and
     grids show them at 40-250px, so sending the full photo wastes most of the
     bytes. See design/backend/improving-performance.md.
     """
-    file_content, image_format = await read_image_upload(file)
+    file_content, image_format = read_image_upload(file)
     extension, content_type = IMAGE_FORMATS[image_format]
 
     # Create S3 path with optional folder
@@ -83,9 +89,7 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool
     s3_path = f"{folder}/{unique_filename}" if folder else unique_filename
 
     try:
-        # boto3 blocks, so it runs on a worker thread rather than the event loop
-        await run_in_threadpool(
-            s3_client.put_object,
+        s3_client.put_object(
             Bucket=BUCKET_NAME,
             Key=s3_path,
             Body=file_content,
@@ -95,7 +99,7 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool
         raise Exception(f"AWS S3 error: {str(e)}")
 
     if small_copy:
-        await run_in_threadpool(store_small_image, s3_path, file_content)
+        store_small_image(s3_path, file_content)
 
     # Generate URL
     url = f"{BUCKET_URL_PREFIX}{s3_path}"
@@ -117,8 +121,7 @@ def s3_key(url: str) -> str:
 def small_key(key: str) -> str:
     """
     Where the small copy of `key` lives. Derived from the original's key rather
-    than stored in the database, so no migration is needed and an image without
-    one simply falls back to the original.
+    than stored in the database, so no migration is needed.
     """
     stem = key.rsplit('.', 1)[0]
     return f"small/{stem}.webp"
@@ -128,15 +131,14 @@ def make_small_image(content: bytes) -> bytes:
     with Image.open(io.BytesIO(content), formats=tuple(IMAGE_FORMATS)) as image:
         if image.width * image.height > MAX_IMAGE_PIXELS:
             raise ValueError('Image dimensions are too large')
+        if getattr(image, 'is_animated', False):
+            raise ValueError('A small copy would lose the animation')
         # Lets a JPEG decode at a fraction of its size, which is most of the cost
         image.draft('RGB', (SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE))
         # Older uploads may rely on EXIF to stand the right way up; the copy
         # drops EXIF, so turn the pixels instead
         small = ImageOps.exif_transpose(image)
-        has_alpha = small.mode in ('RGBA', 'LA', 'PA') or (
-            small.mode == 'P' and 'transparency' in small.info
-        )
-        small = small.convert('RGBA' if has_alpha else 'RGB')
+        small = small.convert('RGBA' if small.has_transparency_data else 'RGB')
         small.thumbnail((SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), Image.Resampling.LANCZOS)
 
         output = io.BytesIO()
@@ -146,8 +148,8 @@ def make_small_image(content: bytes) -> bytes:
 def store_small_image(key: str, content: bytes) -> bool:
     """
     Make and store the small copy of an image already in the bucket. Never
-    raises: without a small copy the full image is served instead, so a failure
-    here must not fail the upload.
+    raises: a failure here must not fail the upload, and _small_object tries
+    again when the small copy is first asked for.
     """
     try:
         s3_client.put_object(
@@ -161,15 +163,37 @@ def store_small_image(key: str, content: bytes) -> bool:
         print(f"Could not store small image for {key}: {str(e)}")
         return False
 
-# A URL carrying ?t= never changes what it points at: a new photo is stored
-# under a new key, and the token is derived from that key, so the URL changes
-# with it. The browser can keep it for a year and never re-check (immutable).
-# One without a token, such as a profile picture, keeps its URL across uploads
-# and must be re-checked sooner.
-VERSIONED_IMAGE_MAX_AGE = 365 * 24 * 60 * 60
-UNVERSIONED_IMAGE_MAX_AGE = 5 * 60
+def _small_object(key: str) -> dict:
+    """
+    The small copy of an image, made now if it does not exist yet: an image from
+    before small copies, a list thumbnail or a profile picture. One that cannot be
+    shrunk is sent as it is.
+    """
+    try:
+        return _get_object(small_key(key))
+    except ClientError:
+        pass  # not made yet; S3 says 'access denied' or 'no such key' by permission
 
-def image_response(s3_object: dict, versioned: bool = False) -> Response:
+    original = _get_object(key)
+    content = original['Body'].read()
+    try:
+        small = make_small_image(content)
+    except Exception as e:
+        print(f"Could not shrink {key}: {str(e)}")
+        return {**original, 'Body': io.BytesIO(content)}
+
+    try:
+        s3_client.put_object(
+            Bucket=BUCKET_NAME, Key=small_key(key), Body=small, ContentType='image/webp'
+        )
+    except ClientError as e:
+        # Still worth sending; it is just made again next time
+        print(f"Could not store small image for {key}: {str(e)}")
+    return {'ContentType': 'image/webp', 'Body': io.BytesIO(small)}
+
+# Serving ---------------------------------------------------------------------
+
+def image_response(s3_object: dict, headers: Optional[dict] = None) -> Response:
     """
     Turn an S3 get_object result into a response. Objects uploaded before
     validation existed can hold anything, so a stored type that is not an image is
@@ -183,15 +207,45 @@ def image_response(s3_object: dict, versioned: bool = False) -> Response:
     return Response(
         content=s3_object['Body'].read(),
         media_type=content_type,
-        headers={
-            'X-Content-Type-Options': 'nosniff',
-            # private: a private list's photo must not sit in a shared cache
-            'Cache-Control': (
-                f'private, max-age={VERSIONED_IMAGE_MAX_AGE}, immutable' if versioned
-                else f'private, max-age={UNVERSIONED_IMAGE_MAX_AGE}'
-            ),
-        }
+        headers={**(headers or {}), 'X-Content-Type-Options': 'nosniff'}
     )
+
+def serve_image(
+    request: Request, url: str, size: Optional[ImageSize] = None, token: Optional[str] = None
+) -> Response:
+    """
+    The answer to an image request, once the route has decided it is allowed.
+
+    With a valid token the link changes whenever the image does, so the browser
+    keeps it and never asks again. Without one the link stays the same, so the
+    browser asks every time, but an unchanged image is a 304 with no body and no
+    trip to S3.
+    """
+    etag = '"' + hashlib.sha256(f'{size}:{url}'.encode('utf-8')).hexdigest()[:32] + '"'
+    headers = {
+        'ETag': etag,
+        # private: only the viewer's browser keeps it, not a shared proxy
+        'Cache-Control': (
+            'private, max-age=31536000, immutable' if image_token_matches(url, token)
+            else 'private, no-cache'
+        ),
+        # An <img> load has no CORS headers. Without this the browser could hand
+        # that copy to the item form's fetch() of the same URL, which would fail.
+        'Vary': 'Origin',
+    }
+    if etag in request.headers.get('if-none-match', ''):
+        return Response(status_code=304, headers=headers)
+
+    try:
+        key = s3_key(url)
+        s3_object = _small_object(key) if size == 'small' else _get_object(key)
+        return image_response(s3_object, headers)
+    except Exception as e:
+        print(f"Error retrieving image: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve image")
+
+def _get_object(key: str) -> dict:
+    return s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
 
 def image_token(url: Optional[str]) -> Optional[str]:
     """

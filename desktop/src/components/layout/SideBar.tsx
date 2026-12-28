@@ -7,7 +7,7 @@ import { useEffect, useState, useRef, useMemo } from 'react'
 import { wishlistAPI } from '../../services/wishlist'
 import { friendsAPI, type FriendWishlistResponse } from '../../services/friends'
 import { useAuth } from '../../context/AuthContext'
-import { API_URL } from '../../services/api'
+import { profileImageUrl } from '../../utils/imageUrls'
 import { toaster } from '../ui/toaster'
 import { COLORS } from '../../styles/common'
 import { isWishlistActive, isWishlistCurrent } from '../../utils/wishlistUtils'
@@ -90,7 +90,8 @@ export default function Sidebar({ isExpanded, isCollapsed, isHidden }: SidebarPr
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // State is only set after the requests come back, never during the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadWishlists()
   }, [])
 
@@ -126,7 +127,7 @@ export default function Sidebar({ isExpanded, isCollapsed, isHidden }: SidebarPr
 
   if (isHidden) return null
 
-  const profileImage = user?.id ? `${API_URL}users/${user.id}/profile-image` : null
+  const profileImage = user?.id ? profileImageUrl(user.id) : null
   const displayName = user?.name || user?.username || 'Guest'
 
   return (

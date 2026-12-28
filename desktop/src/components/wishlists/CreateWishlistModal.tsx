@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { WishlistForm } from './WishlistForm'
 import type { WishlistFormRef } from './WishlistForm'
+import { apiMessage } from '../../utils/apiError'
 import { COLORS } from '../../styles/common'
 import wishlistAPI from '../../services/wishlist'
 import { toaster } from '../ui/toaster'
@@ -62,7 +63,7 @@ export function CreateWishlistModal({ isOpen, onClose, onSuccess }: CreateWishli
       console.error('Error creating wishlist:', error)
       toaster.create({
         title: 'Error',
-        description: 'Failed to create wishlist. Please try again.',
+        description: apiMessage(error, 'Failed to create wishlist. Please try again.'),
         type: 'error'
       })
     } finally {

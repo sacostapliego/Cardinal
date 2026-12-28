@@ -13,7 +13,7 @@ import { friendsAPI, type FriendWishlistResponse, type FriendRequestInfo } from 
 import { toaster } from '../components/ui/toaster'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '../context/AuthContext'
-import { API_URL } from '../services/api'
+import { profileImageUrl } from '../utils/imageUrls'
 import { COLORS } from '../styles/common'
 import {
   CLAIMED_HORIZON_DAYS,
@@ -317,7 +317,7 @@ function HomePage() {
   }
 
   const displayName = user?.name || user?.username || 'there'
-  const profileImage = user?.id ? `${API_URL}users/${user.id}/profile-image` : null
+  const profileImage = user?.id ? profileImageUrl(user.id) : null
 
   return (
     <Box

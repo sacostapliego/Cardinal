@@ -56,6 +56,9 @@ class UserResponse(UserBase):
     model_config = ConfigDict(from_attributes=True)
     
     # Fields
+    # Plain text on the way out: accounts older than the sign-up check can hold an
+    # address that is not valid, and refusing to send it broke their profile.
+    email: str
     id: uuid.UUID
     is_active: bool
     created_at: datetime

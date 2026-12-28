@@ -6,7 +6,7 @@ import { LuLogOut } from 'react-icons/lu'
 import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { COLORS } from '../styles/common'
-import { API_URL } from '../services/api'
+import { profileImageUrl } from '../utils/imageUrls'
 import { EditProfilePictureModal } from '../components/modals/EditProfilePictureModal'
 import { ConfirmDialog } from '../components/common/ConfirmDialog'
 import userAPI from '../services/user'
@@ -55,7 +55,7 @@ function SettingsPage() {
     return null
   }
 
-  const profileImage = `${API_URL}users/${user.id}/profile-image`
+  const profileImage = profileImageUrl(user.id)
   const displayName = user.name || user.username
 
   return (

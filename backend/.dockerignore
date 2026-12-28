@@ -1,0 +1,12 @@
+# Secrets: Render supplies these as environment variables
+.env
+.env.*
+
+# Local only
+venv/
+**/__pycache__/
+.pytest_cache/
+tests/
+conftest.py
+test.py
+TODO.md

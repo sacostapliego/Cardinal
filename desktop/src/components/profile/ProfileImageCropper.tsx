@@ -141,6 +141,8 @@ export function ProfileImageCropper({
           aspect={1}
           circularCrop={circularCrop}
         >
+          {/* A local file preview the cropper measures and draws from, so there is nothing for next/image to optimize */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             ref={imgRef}
             alt="Crop preview"

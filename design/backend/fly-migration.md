@@ -25,7 +25,7 @@ and enough).
 
 ## Before starting
 
-1. **Add `backend/.dockerignore`.** Fly builds from the files in `backend/`, and
+1. **`backend/.dockerignore`** (done). Fly builds from the files in `backend/`, and
    without this a local `.env` (every secret) and the `venv` folder end up in the
    image. This also closes the `.dockerignore` item in `backend/TODO.md`.
 
@@ -218,7 +218,7 @@ later), so it stops billing and stops holding database connections.
 
 ## Checklist
 
-- [ ] `.dockerignore` added
+- [x] `.dockerignore` added
 - [ ] `client_ip` reads `Fly-Client-IP` on Fly, with a test
 - [ ] App created in `iad`, `fly.toml` committed
 - [ ] Secrets set, `JWT_SECRET` copied exactly

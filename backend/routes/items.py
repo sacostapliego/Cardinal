@@ -1,18 +1,17 @@
-import os
 import uuid
 import io
 import base64
-from fastapi import APIRouter, Depends, HTTPException, Form, Query, Response, UploadFile, File
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, Header, HTTPException, Form, Query, Request, Response, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from sqlalchemy.orm import joinedload, selectinload
-from fastapi.concurrency import run_in_threadpool
-from typing import List, Literal, Optional
+from typing import List, Optional
 from urllib.parse import urlsplit
-from botocore.exceptions import ClientError
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 
+from models import limits
 from models.wishlist import Wishlist
 from models.base import get_db
 from models.item import (
@@ -24,12 +23,10 @@ from services.guest_session import get_guest_token, resolve_guest_session
 from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
-    upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches,
-    read_image_upload, s3_client, copy_file_in_s3, s3_key, small_key
+    ImageSize, copy_file_in_s3, delete_file_from_s3, image_token, image_token_matches,
+    read_image_upload, serve_image, upload_file_to_s3
 )
 from services.scraper import scrape_url
-
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 # Longest side the background remover works on. The flood fill is the slow part
 # and its cost grows with area, so this is what keeps a request bounded. Matches
@@ -43,17 +40,22 @@ router = APIRouter(prefix='/wishlist', tags=['wishlist'])
 def scrape_item_from_url(
     scrape_request: ScrapeRequest,
     current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
     _: None = Depends(rate_limit('scrape', limit=10, window_seconds=60))
 ):
+    # Checking the login was the last use of the database. Give the connection
+    # back now rather than holding one of a few while a shop's page loads.
+    db.close()
+
     # A plain def, so FastAPI runs it on a worker thread: the scraper's request
-    # and its pause would otherwise hold up every other request.
+    # would otherwise hold up every other request.
     scraped_data = scrape_url(str(scrape_request.url))
     if "error" in scraped_data:
         raise HTTPException(status_code=400, detail=scraped_data["error"])
     return scraped_data
 
 @router.post('/process-image/remove-background', tags=['image-processing'])
-async def process_image_remove_background(
+def process_image_remove_background(
     image: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
     _: None = Depends(rate_limit('remove-background', limit=10, window_seconds=60))
@@ -62,11 +64,9 @@ async def process_image_remove_background(
     Receives an image, removes the white background, and returns the new image as a base64 string.
     """
     try:
-        image_data, _format = await read_image_upload(image)
+        image_data, _format = read_image_upload(image)
 
-        # Use the existing helper to process the image. CPU-bound, so it runs off
-        # the event loop or every other request would wait for it.
-        processed_image_data = await run_in_threadpool(_remove_white_background, image_data)
+        processed_image_data = _remove_white_background(image_data)
 
         # Encode the result as a base64 data URL to send back to the client
         base64_encoded_image = base64.b64encode(processed_image_data).decode('utf-8')
@@ -180,12 +180,12 @@ def _validate_contribution_fields(
             )
 
 @router.post('/', response_model=WishListItemResponse)
-async def create_wishlist_item(
+def create_wishlist_item(
     # item
-    name: str = Form(...),
-    description: Optional[str] = Form(None),
-    price: Optional[float] = Form(None),
-    url: Optional[str] = Form(None),
+    name: str = Form(..., max_length=limits.ITEM_NAME),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    price: Optional[float] = Form(None, allow_inf_nan=False),
+    url: Optional[str] = Form(None, max_length=limits.URL),
     is_purchased: bool = Form(False),
     priority: int = Form(0),
     wishlist_id: Optional[str] = Form(None),
@@ -193,7 +193,7 @@ async def create_wishlist_item(
     # contribution mode. `price` doubles as the goal, so an item with no price
     # shows a running total instead of a progress bar.
     is_contribution: bool = Form(False),
-    owner_seed_amount: Optional[float] = Form(None),
+    owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
     image_fit: str = Form('contain'),
     # current_user/database session
     current_user: dict = Depends(get_current_user),
@@ -210,7 +210,7 @@ async def create_wishlist_item(
         # handle image upload if provided
         image_url = None
         if image:
-            image_url = await upload_file_to_s3(image, folder="wishlist_images", small_copy=True)
+            image_url = upload_file_to_s3(image, folder="wishlist_images", small_copy=True)
 
         # create item
         item_data = {
@@ -251,8 +251,8 @@ async def create_wishlist_item(
 ''' Get all items '''
 @router.get('/', response_model=List[WishListItemResponse])
 def read_wishlist_items(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -266,7 +266,9 @@ def read_wishlist_items(
         selectinload(WishListItem.contributions)
     ).filter(
         WishListItem.user_id == current_user["user_id"]
-    ).offset(skip).limit(limit).all()
+    # A fixed order: without one Postgres can move a row once it is claimed, and
+    # the owner of a blind list would see the item change place.
+    ).order_by(WishListItem.created_at, WishListItem.id).offset(skip).limit(limit).all()
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
@@ -297,7 +299,8 @@ def get_items_by_wishlist(
         selectinload(WishListItem.contributions)
     ).filter(
         WishListItem.wishlist_id == wishlist_id
-    ).all()
+    # Fixed order, for the same reason as in read_wishlist_items
+    ).order_by(WishListItem.created_at, WishListItem.id).all()
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
@@ -306,6 +309,7 @@ def get_items_by_wishlist(
 def read_item_view(
     item_id: uuid.UUID,
     wishlist_id: Optional[uuid.UUID] = Query(None),
+    authorization: Optional[str] = Header(None),
     current_user: Optional[dict] = Depends(get_current_user_optional),
     guest_token: Optional[str] = Depends(get_guest_token),
     db: Session = Depends(get_db)
@@ -320,6 +324,11 @@ def read_item_view(
     rule as the list's own routes. Everything else is a 404, as is an item that
     is not on `wishlist_id` when one is given, so a probe learns nothing.
     """
+    # This may be the page's only request. Treating an expired login as a guest
+    # would tell owners their own item is missing; a 401 lets the site sign them out.
+    if authorization and not current_user:
+        raise HTTPException(status_code=401, detail='Invalid token')
+
     item = db.query(WishListItem).options(
         joinedload(WishListItem.claimed_by_user),
         joinedload(WishListItem.claimed_by_guest_session),
@@ -383,18 +392,18 @@ def read_wishlist_item(
 
 ''' Update an item '''
 @router.put('/{item_id}', response_model=WishListItemResponse)
-async def update_wishlist_item(
+def update_wishlist_item(
     item_id: uuid.UUID,
-    name: Optional[str] = Form(None),
-    description: Optional[str] = Form(None),
-    price: Optional[float] = Form(None),
-    url: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.ITEM_NAME),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    price: Optional[float] = Form(None, allow_inf_nan=False),
+    url: Optional[str] = Form(None, max_length=limits.URL),
     is_purchased: Optional[bool] = Form(None),
     priority: Optional[int] = Form(None),
     wishlist_id: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     is_contribution: Optional[bool] = Form(None),
-    owner_seed_amount: Optional[float] = Form(None),
+    owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
     image_fit: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -457,7 +466,7 @@ async def update_wishlist_item(
     # goes only after the commit, so a failed commit keeps it too.
     replaced_image = None
     if image:
-        new_image_url = await upload_file_to_s3(image, small_copy=True)
+        new_image_url = upload_file_to_s3(image, small_copy=True)
         replaced_image = db_item.image
         db_item.image = new_image_url
 
@@ -504,8 +513,11 @@ def copy_items_to_wishlist(
 
     copied_images = []
     copies = []
+    # Lists are read back by created_at, and the database gives every row of one
+    # commit the same time. A microsecond apart keeps the order above.
+    copied_at = datetime.now(timezone.utc)
     try:
-        for source in sources:
+        for i, source in enumerate(sources):
             image_url = None
             if source.image:
                 try:
@@ -529,6 +541,7 @@ def copy_items_to_wishlist(
                 is_purchased=False,
                 is_contribution=bool(source.is_contribution),
                 owner_seed_amount=source.owner_seed_amount if source.is_contribution else None,
+                created_at=copied_at + timedelta(microseconds=i),
             )
             db.add(copy)
             copies.append(copy)
@@ -573,8 +586,8 @@ def delete_wishlist_item(
 @router.get('/user/{user_id}', response_model=List[WishListItemResponse])
 def read_user_wishlist(
     user_id: uuid.UUID,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: Optional[dict] = Depends(get_current_user_optional),
     guest_token: Optional[str] = Depends(get_guest_token),
     db: Session = Depends(get_db)
@@ -607,18 +620,18 @@ def read_user_wishlist(
 """Get an item's image directly from S3"""
 @router.get('/{item_id}/image', response_class=Response)
 def get_item_image(
+    request: Request,
     item_id: uuid.UUID,
     t: Optional[str] = Query(None),
-    size: Optional[Literal['small']] = Query(None),
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """
     Get an item's image directly from S3. An item on a shared list is open to
     anyone, as the list is; any other needs the image_token sent with the item.
 
-    size=small serves the small copy made at upload, for rows and grids. An
-    image without one yet gets the full photo, cached only briefly so the small
-    copy is picked up once it exists.
+    size=small serves the small copy, for rows and grids. It is made at upload,
+    or here the first time an older photo is asked for.
     """
     item = db.query(WishListItem).options(
         joinedload(WishListItem.wishlist)
@@ -638,25 +651,7 @@ def get_item_image(
     # photo at once, and holding a connection per photo for the whole S3 fetch
     # used up the database pooler's 15 connections.
     db.close()
-
-    try:
-        key = s3_key(image_url)
-        if size == 'small':
-            try:
-                response = s3_client.get_object(Bucket=BUCKET_NAME, Key=small_key(key))
-                return image_response(response, versioned=bool(t))
-            except ClientError as e:
-                if e.response.get('Error', {}).get('Code') not in ('NoSuchKey', '404'):
-                    raise
-            response = s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
-            return image_response(response, versioned=False)
-
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
-        return image_response(response, versioned=bool(t))
-
-    except Exception as e:
-        print(f"Error retrieving item image: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve item image")
+    return serve_image(request, image_url, size, t)
 
 """ Get items from a public wishlist without authentication """
 @router.get('/public/{wishlist_id}', response_model=List[WishListItemResponse])
@@ -698,6 +693,11 @@ def read_public_wishlist_items(
         viewer_user_id=viewer_user_id,
         viewer_guest_session_id=viewer_guest_session_id
     )
+
+# updated_at means 'the owner edited this'. The owner of a blind list can see it, so
+# a claim must not move it. Setting the column to itself is what stops the model's
+# onupdate; migration 007 does the same for the database trigger.
+KEEP_UPDATED_AT = {'updated_at': WishListItem.updated_at}
 
 """ Claim an item for purchase """
 @router.post('/{item_id}/claim')
@@ -741,10 +741,10 @@ def claim_item(
     if item.claimed_by_user_id or item.claimed_by_guest_session_id or item.claimed_by_name:
         raise HTTPException(status_code=400, detail="Item is already claimed")
 
+    claimer_user_id = None
+    claimer_guest_session_id = None
     if current_user:
-        item.claimed_by_user_id = uuid.UUID(current_user["user_id"])
-        item.claimed_by_guest_session_id = None
-        item.claimed_by_name = None
+        claimer_user_id = uuid.UUID(current_user["user_id"])
     else:
         guest_session = resolve_guest_session(db, guest_token, item.wishlist_id)
         if not guest_session:
@@ -752,17 +752,28 @@ def claim_item(
                 status_code=401,
                 detail="Sign in or start a guest session to claim this item"
             )
-        item.claimed_by_guest_session_id = guest_session.id
-        item.claimed_by_user_id = None
-        item.claimed_by_name = None
+        claimer_guest_session_id = guest_session.id
 
-    item.claimed_at = func.now()
-    # Pinned now, not read later: if the owner opens the list afterwards, this
-    # claim stays hidden from them. See design/wishlist/visibility-modes.md.
-    item.claimed_under_mode = wishlist.visibility_mode
-
+    # Taken only if it is still free at this moment. Two people can both get past
+    # the check above; the database lets one of them through here.
+    claimed = db.query(WishListItem).filter(
+        WishListItem.id == item_id,
+        WishListItem.claimed_by_user_id.is_(None),
+        WishListItem.claimed_by_guest_session_id.is_(None),
+        WishListItem.claimed_by_name.is_(None)
+    ).update({
+        'claimed_by_user_id': claimer_user_id,
+        'claimed_by_guest_session_id': claimer_guest_session_id,
+        'claimed_at': func.now(),
+        # Pinned now, not read later: if the owner opens the list afterwards, this
+        # claim stays hidden from them. See design/wishlist/visibility-modes.md.
+        'claimed_under_mode': wishlist.visibility_mode,
+        **KEEP_UPDATED_AT
+    }, synchronize_session=False)
     db.commit()
-    db.refresh(item)
+
+    if not claimed:
+        raise HTTPException(status_code=400, detail="Item is already claimed")
 
     return {"message": "Item claimed successfully"}
 
@@ -779,26 +790,31 @@ def unclaim_item(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    can_unclaim = False
+    my_claim = None
     if current_user and item.claimed_by_user_id:
-        can_unclaim = item.claimed_by_user_id == uuid.UUID(current_user["user_id"])
+        if item.claimed_by_user_id == uuid.UUID(current_user["user_id"]):
+            my_claim = WishListItem.claimed_by_user_id == item.claimed_by_user_id
     elif item.claimed_by_guest_session_id:
         guest_session = resolve_guest_session(db, guest_token, item.wishlist_id)
-        can_unclaim = bool(guest_session and guest_session.id == item.claimed_by_guest_session_id)
+        if guest_session and guest_session.id == item.claimed_by_guest_session_id:
+            my_claim = WishListItem.claimed_by_guest_session_id == guest_session.id
 
     # Legacy claims stored only a name, which proves nothing, so they are not
-    # releasable by a guest. The wishlist owner can still clear them.
-    if not can_unclaim:
+    # releasable by a guest.
+    if my_claim is None:
         raise HTTPException(status_code=403, detail="You cannot unclaim this item")
 
-    item.claimed_by_user_id = None
-    item.claimed_by_guest_session_id = None
-    item.claimed_by_name = None
-    item.claimed_at = None
-    item.claimed_under_mode = None
-
+    # Only while it is still this claim, so releasing twice in a row cannot wipe
+    # the claim of someone who took the item in between.
+    db.query(WishListItem).filter(WishListItem.id == item_id, my_claim).update({
+        'claimed_by_user_id': None,
+        'claimed_by_guest_session_id': None,
+        'claimed_by_name': None,
+        'claimed_at': None,
+        'claimed_under_mode': None,
+        **KEEP_UPDATED_AT
+    }, synchronize_session=False)
     db.commit()
-    db.refresh(item)
 
     return {"message": "Item unclaimed successfully"}
 

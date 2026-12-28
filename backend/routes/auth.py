@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from datetime import timedelta
 from typing import Dict, Any, Optional
 from services.s3_service import delete_file_from_s3, upload_file_to_s3
 from services.rate_limit import limiter, rate_limit
+from email_validator import EmailNotValidError, validate_email
 import bcrypt
 import jwt
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
+from models import limits
 from models.base import get_db
 from models.user import User, UserCreate, UserResponse, UserLogin
 from middleware.auth import session_stamp
@@ -42,6 +45,25 @@ def validate_new_password(password: str) -> None:
     if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
         raise HTTPException(status_code=400, detail="That password is too long")
 
+def normalize_email(email: str) -> str:
+    """
+    The one spelling an address is stored under. Capitals make no difference to
+    mail providers in practice, so they must not make a second account either.
+    """
+    try:
+        return validate_email(email.strip(), check_deliverability=False).normalized.lower()
+    except EmailNotValidError:
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+
+def find_user_by_email(db: Session, email: str) -> Optional[User]:
+    """
+    Ignores capitals, because accounts made before normalize_email kept theirs. If
+    two old accounts differ only in capitals, the exact spelling wins.
+    """
+    return db.query(User).filter(
+        func.lower(User.email) == email.lower()
+    ).order_by((User.email == email).desc()).first()
+
 def get_password_hash(password: str) -> str:
     """Hash a password for storage."""
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -67,9 +89,9 @@ def create_access_token(data: dict, expires_delta: timedelta = None):
         to_encode['sub'] = str(to_encode['sub'])
         
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+        expire = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
         
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm="HS256")
@@ -78,20 +100,21 @@ def create_access_token(data: dict, expires_delta: timedelta = None):
 """ Routes """
 
 @router.post('/register', response_model=Dict[str, Any])
-async def signup(
+def signup(
     email: str = Form(...),
-    username: str = Form(...),
+    username: str = Form(..., max_length=limits.USERNAME),
     password: str = Form(...),
-    name: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.PERSON_NAME),
     profile_picture: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit('register', limit=10, window_seconds=60 * 60))
 ):
     """Register a new user"""
     validate_new_password(password)
+    email = normalize_email(email)
 
     # Check if user exists
-    existing_user = db.query(User).filter(User.email == email).first()
+    existing_user = find_user_by_email(db, email)
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
     
@@ -104,18 +127,7 @@ async def signup(
     pfp_url = None
     if profile_picture:
         try:
-            print(f"Received profile_picture: filename={profile_picture.filename}, content_type={profile_picture.content_type}")
-            
-            # Make sure the file has content before uploading
-            file_content = await profile_picture.read()
-            if file_content:
-                # Reset file cursor after reading
-                await profile_picture.seek(0)
-                pfp_url = await upload_file_to_s3(profile_picture, folder="profile_pictures")
-            else:
-                print("Warning: Empty file content detected")
-                raise HTTPException(status_code=400, detail="Profile picture file is empty")
-
+            pfp_url = upload_file_to_s3(profile_picture, folder="profile_pictures")
         except HTTPException:
             raise
         except Exception as e:
@@ -171,7 +183,7 @@ def login(
     failure_key = f'login-failures:{form_data.email.lower()}'
     limiter.check(failure_key, LOGIN_FAILURE_LIMIT)
 
-    user = db.query(User).filter(User.email == form_data.email).first()
+    user = find_user_by_email(db, form_data.email)
     password_ok = verify_password(form_data.password, user.password if user else _DUMMY_HASH)
     if not user or not password_ok:
         limiter.record(failure_key, LOGIN_FAILURE_WINDOW_SECONDS)

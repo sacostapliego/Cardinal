@@ -1,18 +1,19 @@
-import os
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 from typing import Optional
 import uuid
 
+from models import limits
 from models.base import get_db
 from models.user import PublicUserResponse, User, UserResponse
 from middleware.auth import get_current_user
-from routes.auth import get_password_hash, validate_new_password, verify_password
+from routes.auth import (
+    find_user_by_email, get_password_hash, normalize_email, validate_new_password, verify_password
+)
 
-from services.s3_service import upload_file_to_s3, delete_file_from_s3, image_response, s3_client
+from services.s3_service import ImageSize, upload_file_to_s3, delete_file_from_s3, serve_image
 
 router = APIRouter(prefix='/users', tags=['users'])
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 # CRUD Operations
 @router.get('/me', response_model=UserResponse)
@@ -28,20 +29,20 @@ def get_current_user_profile(
 
 # Update an existing user
 @router.put('/{user_id}', response_model=UserResponse)
-async def update_user(
+def update_user(
     user_id: uuid.UUID,
     email: Optional[str] = Form(None),
-    username: Optional[str] = Form(None),
+    username: Optional[str] = Form(None, max_length=limits.USERNAME),
     password: Optional[str] = Form(None),
     current_password: Optional[str] = Form(None),
-    name: Optional[str] = Form(None),
-    hat_size: Optional[str] = Form(None),
-    shirt_size: Optional[str] = Form(None),
-    pants_size: Optional[str] = Form(None),
-    shoe_size: Optional[str] = Form(None),
-    ring_size: Optional[str] = Form(None),
-    dress_size: Optional[str] = Form(None),
-    jacket_size: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.PERSON_NAME),
+    hat_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    shirt_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    pants_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    shoe_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    ring_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    dress_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    jacket_size: Optional[str] = Form(None, max_length=limits.SIZE),
     profile_picture: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -58,7 +59,7 @@ async def update_user(
     # A stolen token must not be enough to take the account over for good. Changing
     # the password also signs out every token, including the one sent here, and
     # the email is what a future password reset would go to.
-    email_changing = email is not None and email != db_user.email
+    email_changing = email is not None and email.strip().lower() != db_user.email.lower()
     if password is not None or email_changing:
         if current_password is None or not verify_password(current_password, db_user.password):
             raise HTTPException(status_code=403, detail="Current password is incorrect")
@@ -68,7 +69,8 @@ async def update_user(
     # Update other fields if provided. Checked before any upload, so a refused
     # change does not leave a new image behind in S3.
     if email_changing:
-        existing_email = db.query(User).filter(User.email == email).first()
+        email = normalize_email(email)
+        existing_email = find_user_by_email(db, email)
         if existing_email:
             raise HTTPException(status_code=400, detail="Email already registered")
         db_user.email = email
@@ -89,7 +91,7 @@ async def update_user(
     if profile_picture:
         # Upload new image first, so a rejected upload keeps the old one
         try:
-            pfp_url = await upload_file_to_s3(profile_picture, folder="profile_pictures")
+            pfp_url = upload_file_to_s3(profile_picture, folder="profile_pictures")
         except HTTPException:
             raise
         except Exception as e:
@@ -172,7 +174,9 @@ def delete_user(
 # Get user profile image
 @router.get('/{user_id}/profile-image', response_class=Response)
 def get_user_profile_image(
+    request: Request,
     user_id: uuid.UUID,
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """Get a user's profile picture directly from S3"""
@@ -183,20 +187,7 @@ def get_user_profile_image(
     pfp_url = user.pfp
     # Hand the connection back before the download, as the item image route does
     db.close()
-
-    try:
-        # Format: https://bucket-name.s3.amazonaws.com/profile_pictures/image-id.jpg
-        s3_key = pfp_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        
-        # Get the object from S3
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-
-        # Return the image with proper content type
-        return image_response(response)
-
-    except Exception as e:
-        print(f"Error retrieving profile image: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve profile image")
+    return serve_image(request, pfp_url, size)
 
 # Get public user details   
 @router.get("/public/{user_id}", response_model=PublicUserResponse)

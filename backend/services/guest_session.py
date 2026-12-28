@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 from fastapi import Header, HTTPException
@@ -16,6 +17,9 @@ from models.item_contribution import ItemContribution
 # unauthenticated endpoint from being used to write unbounded rows. Reaching it
 # evicts the longest-idle session rather than refusing; see create_guest_session.
 MAX_SESSIONS_PER_WISHLIST = 500
+
+# How stale last_seen_at may get before a visit updates it.
+LAST_SEEN_INTERVAL = timedelta(hours=1)
 
 def _hash_token(raw_token: str) -> str:
     """Tokens are high-entropy random strings, so a plain SHA-256 is enough."""
@@ -89,8 +93,13 @@ def resolve_guest_session(
     if wishlist_id is not None and session.wishlist_id != wishlist_id:
         return None
 
-    session.last_seen_at = func.now()
-    db.commit()
+    # Only used to find the longest-idle session, so to the hour is close enough.
+    # Saving it on every page view cost a write, and the commit made the caller
+    # load everything it already had a second time.
+    now = datetime.now(timezone.utc)
+    if session.last_seen_at is None or now - session.last_seen_at > LAST_SEEN_INTERVAL:
+        session.last_seen_at = now
+        db.commit()
 
     return session
 

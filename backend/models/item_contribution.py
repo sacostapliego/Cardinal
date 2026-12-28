@@ -72,11 +72,11 @@ Index('item_contributions_item_id_idx', ItemContribution.item_id)
 
 # Pydantic models
 class ItemContributionCreate(BaseModel):
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, allow_inf_nan=False)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE_LENGTH)
 
 class ItemContributionUpdate(BaseModel):
-    amount: Optional[float] = Field(default=None, gt=0)
+    amount: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE_LENGTH)
 
 class ItemContributionResponse(BaseModel):

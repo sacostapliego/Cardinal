@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { friendsAPI, type UserSearchResponse } from '../../services/friends'
 import { COLORS } from '../../styles/common'
-import { API_URL } from '../../services/api'
+import { profileImageUrl } from '../../utils/imageUrls'
 import { toaster } from '../ui/toaster'
 
 interface AddFriendModalProps {
@@ -164,7 +164,7 @@ export function AddFriendModal({ isOpen, onClose, onSuccess }: AddFriendModalPro
                     <Avatar.Root size="md">
                       <Avatar.Fallback name={searchResult.name || searchResult.username} />
                       <Avatar.Image 
-                        src={`${API_URL}users/${searchResult.id}/profile-image`} 
+                        src={profileImageUrl(searchResult.id)} 
                       />
                     </Avatar.Root>
                     <VStack align="start" gap={0}>

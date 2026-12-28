@@ -69,10 +69,27 @@ Every change is phone-only (`mdDown` / `base`) — desktop stays as it is.
 
 ### December 2026
 - [ ] **Back / next arrows on the item page** (on hold) — see the plan below.
-- [ ] **Small photo copies for old photos** — push the backend commit first and wait for Render, then
-  the frontend; then run `backend/scripts/make_small_photos.py` (`--dry-run` first). Steps and a
-  check-by-hand list in `design/backend/improving-performance.md`.
+- [ ] **Small photo copies for old photos** (optional) — each one is made the first time it is viewed.
+  Running `backend/scripts/make_small_photos.py` (`--dry-run` first) makes them all ahead of time.
 - [ ] **Move the backend to Fly.io** (January) — `design/backend/fly-migration.md`.
+
+Loading speed, before any animation work:
+- [ ] Measure the live site first (server, images or the page's own code), so the slowest part gets
+  fixed first
+- [ ] `src/hooks/useWislistDetail.ts` — a list's items are asked for as private first, and as public only
+  once that fails. Guests can skip straight to the public request
+- [ ] `src/views/WishlistPage.tsx` (`loadWishlist`) — opening one list signed in first loads all of your
+  lists and all of your saved ones, then the list itself. Guests wait for the list, then for a second
+  request to get the owner's name
+- [ ] `public/landing/` — the demo pictures and screenshots are 0.6 to 2.9 MB PNGs (`cat.png` is the
+  largest). Resized WebP copies would be a small fraction of that
+- [ ] `src/views/WishlistPage.tsx` — the page sits on "Loading..." text. Show placeholders shaped like
+  the page instead
+
+Then:
+- [ ] Animation polish
+- [ ] `src/app/wishlist/[id]/[itemId]/page.tsx` — the link preview image is built by joining the API
+  address to a full S3 address, so it is never a working link. Use the item image route
 
 Check by hand:
 - iPhone: tap each field in Add Item — no zoom; pinch-zoom on the page still works

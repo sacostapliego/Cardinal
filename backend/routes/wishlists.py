@@ -1,12 +1,13 @@
 from html import escape
 import os
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List, Optional
 import uuid
 
+from models import limits
 from models.base import get_db
 from models.wishlist import Wishlist, WishlistCreate, WishlistUpdate, WishlistResponse
 from models.item import WishListItem
@@ -16,9 +17,8 @@ from models.user import User
 
 from services.item_counts import item_counts
 from services.s3_service import (
-    upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches, s3_client
+    ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches, serve_image
 )
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 
 router = APIRouter(prefix='/wishlists', tags=['wishlists'])
@@ -48,17 +48,17 @@ def build_wishlist_response(db_wishlist: Wishlist, item_count: int) -> dict:
     return response_data
 
 @router.post('/', response_model=WishlistResponse)
-async def create_wishlist(
-    title: str = Form(...),
-    description: Optional[str] = Form(None),
-    color: Optional[str] = Form(None),
+def create_wishlist(
+    title: str = Form(..., max_length=limits.TITLE),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    color: Optional[str] = Form(None, max_length=limits.SHORT),
     is_public: bool = Form(False),
-    image: Optional[str] = Form(None),
-    thumbnail_type: Optional[str] = Form('icon'),
-    thumbnail_icon: Optional[str] = Form(None),
+    image: Optional[str] = Form(None, max_length=limits.URL),
+    thumbnail_type: Optional[str] = Form('icon', max_length=limits.SHORT),
+    thumbnail_icon: Optional[str] = Form(None, max_length=limits.SHORT),
     thumbnail_image: Optional[UploadFile] = File(None),
     use_item_colors: bool = Form(False),
-    default_view: str = Form('list'),
+    default_view: str = Form('list', max_length=limits.SHORT),
     due_date: Optional[str] = Form(None),  # Accept as string, parse below
     visibility_mode: str = Form('blind'),
     current_user: dict = Depends(get_current_user),
@@ -70,7 +70,7 @@ async def create_wishlist(
 
     if thumbnail_type == 'image' and thumbnail_image is not None:
         try:
-            thumbnail_image_url = await upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
+            thumbnail_image_url = upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
         except HTTPException:
             raise
         except Exception as e:
@@ -111,8 +111,8 @@ async def create_wishlist(
 
 @router.get('/', response_model=List[WishlistResponse])
 def get_wishlists(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -146,20 +146,20 @@ def get_wishlist(
     return build_wishlist_response(db_wishlist, item_count)
 
 @router.put('/{wishlist_id}', response_model=WishlistResponse)
-async def update_wishlist(
+def update_wishlist(
     wishlist_id: uuid.UUID,
-    title: Optional[str] = Form(None),
-    description: Optional[str] = Form(None),
+    title: Optional[str] = Form(None, max_length=limits.TITLE),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
     remove_description: bool = Form(False),
-    color: Optional[str] = Form(None),
+    color: Optional[str] = Form(None, max_length=limits.SHORT),
     is_public: Optional[bool] = Form(None),
-    image: Optional[str] = Form(None),
-    thumbnail_type: Optional[str] = Form(None),
-    thumbnail_icon: Optional[str] = Form(None),
+    image: Optional[str] = Form(None, max_length=limits.URL),
+    thumbnail_type: Optional[str] = Form(None, max_length=limits.SHORT),
+    thumbnail_icon: Optional[str] = Form(None, max_length=limits.SHORT),
     thumbnail_image: Optional[UploadFile] = File(None),
     remove_thumbnail_image: bool = Form(False),
     use_item_colors: Optional[bool] = Form(None),
-    default_view: Optional[str] = Form(None),
+    default_view: Optional[str] = Form(None, max_length=limits.SHORT),
     due_date: Optional[str] = Form(None),
     remove_due_date: bool = Form(False),
     visibility_mode: Optional[str] = Form(None),
@@ -183,7 +183,7 @@ async def update_wishlist(
     if thumbnail_image is not None:
         # Upload first, so a rejected file keeps the old thumbnail
         try:
-            thumbnail_image_url = await upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
+            thumbnail_image_url = upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
         except HTTPException:
             raise
         except Exception as e:
@@ -281,8 +281,8 @@ def delete_wishlist(
 @router.get('/user/{user_id}', response_model=List[WishlistResponse])
 def get_user_wishlists(
     user_id: uuid.UUID,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     db: Session = Depends(get_db)
 ):
     """Get public wishlists for a specific user (for friends view)"""
@@ -316,8 +316,10 @@ def get_public_wishlist(
 
 @router.get('/{wishlist_id}/thumbnail', response_class=Response)
 def get_wishlist_thumbnail(
+    request: Request,
     wishlist_id: uuid.UUID,
     t: Optional[str] = Query(None),
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """
@@ -338,15 +340,7 @@ def get_wishlist_thumbnail(
     thumbnail_url = db_wishlist.thumbnail_image
     # Hand the connection back before the download, as the item image route does
     db.close()
-
-    try:
-        s3_key = thumbnail_url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        s3_response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-        return image_response(s3_response, versioned=bool(t))
-
-    except Exception as e:
-        print(f"Error retrieving wishlist thumbnail: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve thumbnail")
+    return serve_image(request, thumbnail_url, size, t)
 
 
 

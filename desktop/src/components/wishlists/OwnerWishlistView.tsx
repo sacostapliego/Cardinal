@@ -5,7 +5,7 @@ import { LuArrowLeft, LuEllipsisVertical, LuPlus } from 'react-icons/lu'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { COLORS } from '../../styles/common'
-import { API_URL } from '../../services/api'
+import { profileImageUrl } from '../../utils/imageUrls'
 import { WishlistMenu, getOwnerMenuOptions } from './WishlistMenu'
 import { EditWishlistModal } from './EditWishlistModal'
 import { AddItemModal } from '../items/AddItemModal'
@@ -76,7 +76,7 @@ export function OwnerWishlistView({
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false)
   const [isCopyDialogOpen, setIsCopyDialogOpen] = useState(false)
   const profileImage =
-    demoMode || !wishlist.owner_id ? null : `${API_URL}users/${wishlist.owner_id}/profile-image`
+    demoMode || !wishlist.owner_id ? null : profileImageUrl(wishlist.owner_id)
 
   /*
     Phone (full header only): Apple Music album layout — artwork stacked over

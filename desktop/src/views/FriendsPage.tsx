@@ -7,7 +7,7 @@ import { useState, useEffect } from 'react'
 import { COLORS } from '../styles/common'
 import { friendsAPI, type FriendInfo, type FriendRequestInfo } from '../services/friends'
 import { toaster } from '../components/ui/toaster'
-import { API_URL } from '../services/api'
+import { profileImageUrl } from '../utils/imageUrls'
 import { AddFriendModal } from '../components/friends/AddFriendModal'
 import { Tabs } from '@chakra-ui/react'
 import { BackButton } from '../components/common/BackButton'
@@ -192,7 +192,7 @@ function FriendsPage() {
                         <Avatar.Root size="md">
                           <Avatar.Fallback name={friend.name || friend.username} />
                           <Avatar.Image 
-                            src={`${API_URL}users/${friend.id}/profile-image`} 
+                            src={profileImageUrl(friend.id)} 
                           />
                         </Avatar.Root>
                         <VStack align="start" gap={0}>
@@ -243,7 +243,7 @@ function FriendsPage() {
                         <Avatar.Root size="md">
                           <Avatar.Fallback name={request.name || request.username} />
                           <Avatar.Image 
-                            src={`${API_URL}users/${request.user_id}/profile-image`} 
+                            src={profileImageUrl(request.user_id)} 
                           />
                         </Avatar.Root>
                         <VStack align="start" gap={0}>

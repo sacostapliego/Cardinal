@@ -9,7 +9,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { COLORS } from '../../styles/common'
 import { useAuth } from '../../context/AuthContext'
-import { API_URL } from '../../services/api'
+import { profileImageUrl } from '../../utils/imageUrls'
 import { friendsAPI } from '../../services/friends'
 import { MobileCreateMenu } from './nav/MobileCreateMenu'
 import { CreateWishlistModal } from '../wishlists/CreateWishlistModal'
@@ -121,7 +121,7 @@ export default function MobileNav() {
   }, [isOnFriends])
 
   const displayName = user?.name || user?.username || ''
-  const profileImage = user?.id ? `${API_URL}users/${user.id}/profile-image` : undefined
+  const profileImage = user?.id ? profileImageUrl(user.id) : undefined
 
   return (
     <>

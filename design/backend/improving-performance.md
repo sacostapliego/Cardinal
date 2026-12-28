@@ -10,9 +10,9 @@ photo, and that photo should be small, preloaded, or already in the browser.
 
 | Change | Where | Effect |
 | --- | --- | --- |
-| Photos cached for a year, `immutable` | `image_response` in `services/s3_service.py` | A photo seen once is never downloaded again by that browser, and not even re-checked |
+| Photos cached for a year, `immutable` | `serve_image` in `services/s3_service.py` | A photo seen once is never downloaded again by that browser, and not even re-checked |
 | A small copy of every new item photo | `upload_file_to_s3(..., small_copy=True)`, `GET /wishlist/{id}/image?size=small` | Rows, grids and cards load a 512px WebP instead of the full photo |
-| Small copies for older photos | `backend/scripts/make_small_photos.py` | One-off catch-up; until it runs, those photos load full size as before |
+| Small copies for older photos, list thumbnails and profile pictures | `serve_image` in `services/s3_service.py` | Made and stored the first time one is asked for. `backend/scripts/make_small_photos.py` can make the item photos ahead of time |
 | The item page in one request | `GET /wishlist/{item_id}/view`, `hooks/useItemDetail.ts` | One round trip instead of two to five in a row |
 | The list page's two requests sent together | `hooks/useWislistDetail.ts` | The list and its items load side by side instead of one after the other |
 | One grouped count for many lists | `services/item_counts.py` | Your lists, a friend's lists and saved lists: one query, not one per list |
@@ -29,8 +29,9 @@ makes it safe to tell the browser to keep it for a year and never re-check it
 (`Cache-Control: private, max-age=31536000, immutable`).
 
 `private` is unchanged: the photo may be kept by the viewer's own browser, never
-by a shared cache or CDN. URLs without a token (profile pictures) stay at five
-minutes, because their URL does not change when the picture does.
+by a shared cache or CDN. URLs without a token (profile pictures) are
+re-checked every time, because their URL does not change when the picture does. An
+unchanged one is answered with a 304: no image is sent and S3 is not asked.
 
 ### Small copies
 
@@ -47,17 +48,17 @@ on a phone that is most of the list page's load time.
   migration is needed. Copying an item copies its small copy; deleting an image
   deletes its small copy.
 - **Serving:** `?size=small` on the existing image route. Same access rule and
-  token as the full photo. A photo with no small copy yet gets the full photo
-  from the same URL, cached for only five minutes, so the browser picks up the
-  small one once it exists.
+  token as the full photo. If there is no small copy yet, the API makes and
+  stores one, then sends it. Animated images are sent as they are.
 - **Failure is harmless.** If making the small copy fails, the upload still
-  succeeds and the full photo is served in its place.
+  succeeds, and it is tried again when first asked for.
 - **Where it is used:** `itemSmallImageUrl` in `utils/imageUrls.ts`, for list
-  rows, the grid, and claimed cards (home and `/items/claimed`). The item page and
+  rows, the grid, and claimed cards (home and `/items/claimed`). List thumbnails and
+  profile pictures ask for `size=small` too. The item page and
   the edit form keep the full photo.
 
-The upload's S3 calls also moved onto a worker thread. They ran on the event loop
-before, so every upload briefly paused every other request.
+Every route is also a plain `def` now, so it runs on a worker thread. Uploads ran on
+the event loop before, so every upload briefly paused every other request.
 
 ### The item page in one request
 
@@ -69,6 +70,8 @@ every item on the list, to find the one item.
 `GET /wishlist/{item_id}/view?wishlist_id=` returns the item, its list's title
 and colour, the owner's name and `is_owner` together. It is open to the list's
 owner, and to anyone when the list is shared, the same rule as the list routes.
+An expired login gets a 401, so the site can sign the viewer out rather than claim
+their own item is missing.
 Anything else, including an item asked for under the wrong list, is a 404, so a
 probe cannot tell a private list from a missing item. The page's message covers
 both: "This item was not found, or its list is private."

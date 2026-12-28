@@ -8,6 +8,7 @@ rows, so the one query rule that matters here is asserted on the SQL itself.
 """
 
 import base64
+import inspect
 import io
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -17,12 +18,15 @@ from unittest.mock import MagicMock
 import bcrypt
 import jwt
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from main import app
 from middleware.auth import JWT_SECRET, session_stamp
+from models import limits
 from models.base import get_db
+from models.item import WishListItem
 from routes import auth as auth_routes
 from routes import items as item_routes
 from routes import wishlists as wishlist_routes
@@ -69,6 +73,8 @@ class StubDb:
         self.query_chain = MagicMock()
         self.query_chain.filter.return_value = self.query_chain
         self.query_chain.options.return_value = self.query_chain
+        self.query_chain.order_by.return_value = self.query_chain
+        self.query_chain.group_by.return_value = self.query_chain
         self.query_chain.offset.return_value = self.query_chain
         self.query_chain.limit.return_value = self.query_chain
         self.query_chain.first.return_value = first_result
@@ -77,6 +83,10 @@ class StubDb:
         self.committed = False
         self.commit_error = None
         self.deleted = []
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def query(self, *args):
         return self.query_chain
@@ -93,9 +103,6 @@ class StubDb:
         self.committed = True
 
     def refresh(self, row):
-        pass
-
-    def close(self):
         pass
 
 @pytest.fixture
@@ -115,9 +122,6 @@ def use_db():
 def s3(monkeypatch):
     mock = MagicMock()
     monkeypatch.setattr(s3_service, 's3_client', mock)
-    # The image routes import the client by name, so they hold their own reference
-    monkeypatch.setattr(item_routes, 's3_client', mock)
-    monkeypatch.setattr(wishlist_routes, 's3_client', mock)
     return mock
 
 @pytest.fixture(autouse=True)
@@ -376,7 +380,7 @@ def test_ordinary_links_are_allowed(url):
 def test_login_is_limited_per_address(client, use_db):
     use_db(None)
     body = {'email': 'a@example.com', 'password': 'wrong'}
-    headers = {'True-Client-IP': '203.0.113.1'}
+    headers = {'CF-Connecting-IP': '203.0.113.1'}
 
     statuses = [
         client.post('/auth/login', json={**body, 'email': f'{i}@example.com'}, headers=headers).status_code
@@ -391,15 +395,31 @@ def test_one_visitor_does_not_use_up_anothers_limit(client, use_db):
         client.post(
             '/auth/login',
             json={'email': f'{i}@example.com', 'password': 'wrong'},
-            headers={'True-Client-IP': '203.0.113.1'}
+            headers={'CF-Connecting-IP': '203.0.113.1'}
         )
 
     response = client.post(
         '/auth/login',
         json={'email': 'x@example.com', 'password': 'wrong'},
-        headers={'True-Client-IP': '203.0.113.2'}
+        headers={'CF-Connecting-IP': '203.0.113.2'}
     )
     assert response.status_code == 401
+
+def test_a_made_up_address_header_does_not_dodge_the_limit(client, use_db):
+    use_db(None)
+    for i in range(10):
+        client.post(
+            '/auth/login',
+            json={'email': f'user{i}@example.com', 'password': 'wrong'},
+            headers={'CF-Connecting-IP': '203.0.113.1', 'True-Client-IP': f'198.51.100.{i}'}
+        )
+
+    response = client.post(
+        '/auth/login',
+        json={'email': 'other@example.com', 'password': 'wrong'},
+        headers={'CF-Connecting-IP': '203.0.113.1', 'True-Client-IP': '198.51.100.99'}
+    )
+    assert response.status_code == 429
 
 def test_rotating_addresses_does_not_get_more_guesses_at_one_account(client, use_db):
     use_db(None)
@@ -407,7 +427,7 @@ def test_rotating_addresses_does_not_get_more_guesses_at_one_account(client, use
         client.post(
             '/auth/login',
             json={'email': 'victim@example.com', 'password': 'guess'},
-            headers={'True-Client-IP': f'203.0.113.{i}'}
+            headers={'CF-Connecting-IP': f'203.0.113.{i}'}
         ).status_code
         for i in range(11)
     ]
@@ -541,6 +561,81 @@ def test_a_private_list_thumbnail_needs_its_token(client, use_db, s3):
     token = s3_service.image_token(IMAGE_URL)
     assert client.get(f'/wishlists/{wishlist.id}/thumbnail?t={token}').status_code == 200
 
+def test_only_an_image_loaded_with_its_token_is_cached(client, use_db, s3):
+    item = image_item(is_public=True)
+    use_db(item)
+    s3.get_object.side_effect = lambda **_: {
+        'ContentType': 'image/png', 'Body': io.BytesIO(png_bytes())
+    }
+
+    with_token = client.get(
+        f'/wishlist/{item.id}/image', params={'t': s3_service.image_token(item.image)}
+    )
+    assert 'immutable' in with_token.headers['Cache-Control']
+    assert 'Origin' in with_token.headers['Vary']
+
+    # This URL stays the same when the image is replaced, so it must not be kept
+    for params in ({}, {'t': 'wrong'}):
+        response = client.get(f'/wishlist/{item.id}/image', params=params)
+        assert response.status_code == 200
+        assert response.headers['Cache-Control'] == 'private, no-cache'
+
+@pytest.mark.parametrize('method', ['post', 'delete'])
+def test_a_claim_does_not_move_the_edit_time(client, use_db, method):
+    claimer = make_user()
+    item = SimpleNamespace(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), wishlist_id=uuid.uuid4(), is_contribution=False,
+        claimed_by_user_id=claimer.id if method == 'delete' else None,
+        claimed_by_guest_session_id=None, claimed_by_name=None
+    )
+    db = use_db(None)
+    db.query_chain.first.side_effect = [claimer, item, SimpleNamespace(visibility_mode='blind')]
+
+    response = getattr(client, method)(f'/wishlist/{item.id}/claim', headers=bearer(claimer))
+
+    assert response.status_code == 200
+    # The column set to itself, which keeps the model's onupdate from firing
+    changes = db.query_chain.update.call_args.args[0]
+    assert changes['updated_at'] is WishListItem.updated_at
+
+def test_the_second_of_two_people_claiming_at_once_is_refused(client, use_db):
+    claimer = make_user()
+    # Free when it was read, taken by the time of the update
+    item = SimpleNamespace(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), wishlist_id=uuid.uuid4(), is_contribution=False,
+        claimed_by_user_id=None, claimed_by_guest_session_id=None, claimed_by_name=None
+    )
+    db = use_db(None)
+    db.query_chain.first.side_effect = [claimer, item, SimpleNamespace(visibility_mode='blind')]
+    db.query_chain.update.return_value = 0
+
+    response = client.post(f'/wishlist/{item.id}/claim', headers=bearer(claimer))
+    assert response.status_code == 400
+    assert response.json()['detail'] == 'Item is already claimed'
+
+@pytest.mark.parametrize('email', ['not-an-email', 'a@', '@example.com', ''])
+def test_sign_up_and_profile_refuse_a_bad_email(client, use_db, email):
+    user = make_user()
+    use_db(user)
+    form = {'email': email or ' ', 'username': 'new', 'password': PASSWORD}
+    response = client.post('/auth/register', data=form)
+    assert (response.status_code, response.json()['detail']) == (400, 'Enter a valid email address')
+
+    response = client.put(
+        f'/users/{user.id}', data={'email': email or ' ', 'current_password': PASSWORD}, headers=bearer(user)
+    )
+    assert (response.status_code, response.json()['detail']) == (400, 'Enter a valid email address')
+
+def test_emails_are_stored_one_way():
+    assert auth_routes.normalize_email(' Bob@GMAIL.com ') == 'bob@gmail.com'
+
+def test_the_same_email_in_capitals_is_not_a_change(client, use_db):
+    user = make_user()
+    use_db(user)
+    response = client.put(f'/users/{user.id}', data={'email': user.email.upper()}, headers=bearer(user))
+    assert response.status_code == 200
+    assert user.email == 'a@example.com'
+
 def test_replacing_an_image_changes_its_token():
     other = IMAGE_URL.replace('a.png', 'b.png')
     assert s3_service.image_token(IMAGE_URL) != s3_service.image_token(other)
@@ -621,9 +716,9 @@ def test_only_amazon_links_are_rewritten():
 
 @pytest.mark.parametrize('address', ['127.0.0.1', '10.0.0.5', '169.254.169.254', '::1'])
 def test_the_scraper_will_not_fetch_a_private_address(monkeypatch, address):
-    from services import scraper
+    from services import page_fetch, scraper
     monkeypatch.setattr(
-        scraper.socket, 'getaddrinfo',
+        page_fetch.socket, 'getaddrinfo',
         lambda *args, **kwargs: [(None, None, None, None, (address, 0))]
     )
     assert scraper.scrape_url('http://internal.example/') == {'error': 'That link cannot be fetched'}
@@ -726,3 +821,198 @@ def test_contribution_mode_cannot_be_switched_whatever_the_item_state(
     assert response.status_code == 400
     assert response.json()['detail'].startswith('Contributions are chosen when an item is added')
     assert not db.committed
+
+# --- small input checks ---
+
+def test_you_cannot_friend_yourself(client, use_db):
+    user = make_user()
+    use_db(user)
+    response = client.post('/friends/request', json={'friendId': str(user.id)}, headers=bearer(user))
+    assert response.status_code == 400
+    assert 'yourself' in response.json()['detail']
+
+@pytest.mark.parametrize('amount', ['1e999', 'Infinity', 'NaN'])
+@pytest.mark.parametrize('method, path', [('post', 'contributions'), ('put', 'contributions/mine')])
+def test_a_pledge_must_be_a_real_number(client, use_db, method, path, amount):
+    use_db(make_user())
+    response = getattr(client, method)(
+        f'/wishlist/{uuid.uuid4()}/{path}',
+        content='{"amount": %s}' % amount,
+        headers={**bearer(), 'Content-Type': 'application/json'}
+    )
+    assert response.status_code == 422
+
+def test_a_refused_request_does_not_repeat_what_was_sent(client, use_db):
+    use_db(None)
+    response = client.post('/auth/login', json={'email': 'not-an-email', 'password': 'hunter2hunter2'})
+    assert response.status_code == 422
+    assert response.json()['errors'][0]['loc'] == ['body', 'email']
+    assert response.json()['detail'].startswith('Email')
+    response = client.post('/auth/login', json={'password': 'hunter2hunter2'})
+    assert response.status_code == 422
+    assert 'hunter2' not in response.text
+
+@pytest.mark.parametrize('field', ['price', 'owner_seed_amount'])
+def test_an_item_amount_must_be_a_real_number(client, use_db, field):
+    use_db(make_user())
+    response = client.post('/wishlist/', data={'name': 'Car', field: 'inf'}, headers=bearer())
+    assert response.status_code == 422
+
+@pytest.mark.parametrize('path', [
+    '/wishlist/', '/wishlists/', f'/wishlist/user/{USER_ID}', f'/wishlists/user/{USER_ID}'
+])
+@pytest.mark.parametrize('query', ['limit=101', 'limit=0', 'limit=-1', 'skip=-1'])
+def test_page_size_is_bounded(client, use_db, path, query):
+    use_db(make_user())
+    assert client.get(f'{path}?{query}', headers=bearer()).status_code == 422
+
+@pytest.mark.parametrize('method, path, field, limit', [
+    ('post', '/wishlist/', 'name', limits.ITEM_NAME),
+    ('put', f'/wishlist/{USER_ID}', 'description', limits.DESCRIPTION),
+    ('post', '/wishlists/', 'title', limits.TITLE),
+    ('put', f'/wishlists/{USER_ID}', 'description', limits.DESCRIPTION),
+    ('post', '/auth/register', 'username', limits.USERNAME),
+    ('put', f'/users/{USER_ID}', 'hat_size', limits.SIZE),
+])
+def test_text_has_a_maximum_length(client, use_db, method, path, field, limit):
+    use_db(make_user())
+    form = {'name': 'a', 'title': 'a', 'username': 'a', 'email': 'a@example.com', 'password': PASSWORD}
+    response = getattr(client, method)(path, data={**form, field: 'x' * (limit + 1)}, headers=bearer())
+    assert response.status_code == 422
+    # A sentence, because the site shows it as is
+    name = field.replace('_', ' ').capitalize()
+    assert response.json()['detail'] == f'{name} should have at most {limit} characters'
+
+# --- speed ---
+
+def test_no_route_runs_on_the_event_loop():
+    """They all wait on the database or S3, and there every other request waits too."""
+    from routes import contributions, guest_sessions, relationships, users
+    modules = [auth_routes, item_routes, wishlist_routes, contributions, guest_sessions, relationships, users]
+    endpoints = [route.endpoint for module in modules for route in module.router.routes]
+    assert endpoints
+    assert [e.__name__ for e in endpoints if inspect.iscoroutinefunction(e)] == []
+
+@pytest.mark.parametrize('last_seen, writes', [
+    (timedelta(minutes=5), False), (timedelta(hours=2), True), (None, True)
+])
+def test_a_guest_visit_is_only_saved_once_an_hour(use_db, last_seen, writes):
+    from services.guest_session import resolve_guest_session
+    now = datetime.now(timezone.utc)
+    session = SimpleNamespace(wishlist_id=USER_ID, last_seen_at=now - last_seen if last_seen else None)
+    db = use_db(session)
+    assert resolve_guest_session(db, 'token', USER_ID) is session
+    assert db.committed is writes
+    assert now - session.last_seen_at < timedelta(hours=1)
+
+# --- image sizes and caching ---
+
+class FakeBucket:
+    """Just enough S3 to see what is stored and how often it is read."""
+
+    def __init__(self, **objects):
+        self.objects = dict(objects)
+        self.reads = 0
+
+    def get_object(self, Bucket, Key):
+        self.reads += 1
+        if Key not in self.objects:
+            raise ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
+        content_type, body = self.objects[Key]
+        return {'ContentType': content_type, 'Body': io.BytesIO(body)}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[Key] = (ContentType, Body)
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+
+def picture(image_format='PNG', size=(1200, 900), mode='RGB', **options) -> bytes:
+    buffer = io.BytesIO()
+    Image.radial_gradient('L').resize(size).convert(mode).save(buffer, image_format, **options)
+    return buffer.getvalue()
+
+@pytest.fixture
+def bucket(monkeypatch):
+    def install(body, content_type='image/png'):
+        fake = FakeBucket()
+        fake.objects[IMAGE_KEY] = (content_type, body)
+        monkeypatch.setattr(s3_service, 's3_client', fake)
+        return fake
+    return install
+
+IMAGE_KEY = 'wishlist_images/big.png'
+STORED_URL = f'https://test-bucket.s3.amazonaws.com/{IMAGE_KEY}'
+
+def open_image(response):
+    return Image.open(io.BytesIO(response.content))
+
+def test_a_small_image_is_made_once_and_deleted_with_the_original(client, use_db, bucket):
+    fake = bucket(picture())
+    db = use_db(make_user(pfp=STORED_URL))
+    path = f'/users/{USER_ID}/profile-image'
+
+    full = client.get(path)
+    assert open_image(full).size == (1200, 900)
+    small = client.get(f'{path}?size=small')
+    assert open_image(small).size == (512, 384)
+    assert small.headers['Content-Type'] == 'image/webp'
+    assert len(small.content) < len(full.content)
+    assert db.closed
+
+    fake.reads = 0
+    assert client.get(f'{path}?size=small').content == small.content
+    assert fake.reads == 1
+
+    s3_service.delete_file_from_s3(STORED_URL)
+    assert fake.objects == {}
+
+def test_a_small_image_keeps_transparency_and_rotation():
+    cutout = Image.open(io.BytesIO(picture(mode='RGBA')))
+    cutout.paste((0, 0, 0, 0), (0, 0, 300, 900))
+    buffer = io.BytesIO()
+    cutout.save(buffer, 'PNG')
+    clear = Image.open(io.BytesIO(s3_service.make_small_image(buffer.getvalue())))
+    assert clear.getpixel((10, 10))[3] == 0
+    assert clear.getpixel((500, 200))[3] == 255
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turned a quarter, as a phone held upright stores it
+    turned = Image.open(io.BytesIO(s3_service.make_small_image(picture('JPEG', exif=exif))))
+    assert turned.size == (384, 512)
+
+MOVING_GIF = picture(
+    'GIF', size=(80, 60), save_all=True, append_images=[Image.new('RGB', (80, 60), 'red')]
+)
+
+@pytest.mark.parametrize('body, content_type', [
+    (MOVING_GIF, 'image/gif'), (b'not an image', 'image/png')
+], ids=['animated', 'broken'])
+def test_what_cannot_be_shrunk_is_sent_as_it_is(client, use_db, bucket, body, content_type):
+    bucket(body, content_type)
+    use_db(make_user(pfp=STORED_URL))
+    response = client.get(f'/users/{USER_ID}/profile-image?size=small')
+    assert (response.status_code, response.content) == (200, body)
+
+def test_an_unchanged_profile_picture_is_not_sent_again(client, use_db, bucket):
+    fake = bucket(picture())
+    path = f'/users/{USER_ID}/profile-image?size=small'
+    use_db(make_user(pfp=STORED_URL))
+    etag = client.get(path).headers['ETag']
+
+    fake.reads = 0
+    again = client.get(path, headers={'If-None-Match': etag})
+    assert (again.status_code, again.content, fake.reads) == (304, b'', 0)
+
+    # A new picture has a new stored URL, so the old copy is refused at once
+    fake.objects['new.png'] = ('image/png', picture(size=(800, 800)))
+    use_db(make_user(pfp='https://test-bucket.s3.amazonaws.com/new.png'))
+    assert client.get(path, headers={'If-None-Match': etag}).status_code == 200
+
+def test_a_private_image_is_checked_before_anything_else(client, use_db, bucket):
+    bucket(picture())
+    use_db(SimpleNamespace(id=USER_ID, image=STORED_URL, wishlist=SimpleNamespace(is_public=True)))
+    etag = client.get(f'/wishlist/{USER_ID}/image').headers['ETag']
+    use_db(SimpleNamespace(id=USER_ID, image=STORED_URL, wishlist=SimpleNamespace(is_public=False)))
+    response = client.get(f'/wishlist/{USER_ID}/image?size=small', headers={'If-None-Match': etag})
+    assert response.status_code == 404

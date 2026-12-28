@@ -6,7 +6,6 @@ Uses the same stub database and mocked bucket as test_security.py. See
 design/backend/improving-performance.md for why each exists.
 """
 
-import asyncio
 import io
 import uuid
 from types import SimpleNamespace
@@ -62,21 +61,21 @@ def upload(content: bytes) -> UploadFile:
     return UploadFile(file=io.BytesIO(content), filename='a.png')
 
 def test_an_item_photo_upload_stores_a_small_copy(s3):
-    url = asyncio.run(s3_service.upload_file_to_s3(
+    url = s3_service.upload_file_to_s3(
         upload(png_bytes((1000, 1000))), folder='wishlist_images', small_copy=True
-    ))
+    )
 
     keys = [call.kwargs['Key'] for call in s3.put_object.call_args_list]
     key = url[len(BUCKET):]
     assert keys == [key, s3_service.small_key(key)]
 
 def test_other_uploads_store_no_small_copy(s3):
-    asyncio.run(s3_service.upload_file_to_s3(upload(png_bytes()), folder='profile_pictures'))
+    s3_service.upload_file_to_s3(upload(png_bytes()), folder='profile_pictures')
     assert s3.put_object.call_count == 1
 
 def test_a_failed_small_copy_does_not_fail_the_upload(s3):
     s3.put_object.side_effect = [None, ClientError({'Error': {'Code': 'Boom'}}, 'PutObject')]
-    url = asyncio.run(s3_service.upload_file_to_s3(upload(png_bytes()), small_copy=True))
+    url = s3_service.upload_file_to_s3(upload(png_bytes()), small_copy=True)
     assert url.startswith(BUCKET)
 
 def test_deleting_an_image_deletes_its_small_copy(s3):
@@ -124,16 +123,17 @@ def test_size_small_serves_the_small_copy(client, use_db, s3):
     assert s3.get_object.call_args.kwargs['Key'] == 'small/wishlist_images/a.webp'
     assert 'immutable' in response.headers['Cache-Control']
 
-def test_size_small_falls_back_to_the_original_briefly_cached(client, use_db, s3):
+def test_size_small_makes_the_missing_copy_of_an_older_photo(client, use_db, s3):
     item = image_item()
     use_db(item)
-    s3.get_object.side_effect = [not_found(), stored()]
+    original = {'ContentType': 'image/png', 'Body': io.BytesIO(image_bytes((1000, 1000)))}
+    s3.get_object.side_effect = [not_found(), original]
     token = s3_service.image_token(IMAGE_URL)
 
     response = client.get(f'/wishlist/{item.id}/image?t={token}&size=small')
     assert response.status_code == 200
-    assert s3.get_object.call_args.kwargs['Key'] == 'wishlist_images/a.png'
-    assert response.headers['Cache-Control'] == 'private, max-age=300'
+    assert Image.open(io.BytesIO(response.content)).size == (512, 512)
+    assert s3.put_object.call_args.kwargs['Key'] == 'small/wishlist_images/a.webp'
 
 def test_size_small_still_needs_the_token(client, use_db, s3):
     item = image_item()
@@ -209,6 +209,12 @@ def test_an_item_asked_for_under_the_wrong_list_is_not_found(client, view_db):
     item = listed_item(is_public=True)
     view_db(item)
     assert client.get(f'/wishlist/{item.id}/view?wishlist_id={uuid.uuid4()}').status_code == 404
+
+def test_an_expired_login_is_told_so_rather_than_shown_a_missing_item(client, view_db):
+    item = listed_item(is_public=False)
+    view_db(item, make_user())
+    response = client.get(f'/wishlist/{item.id}/view', headers={'Authorization': 'Bearer expired'})
+    assert response.status_code == 401
 
 def test_a_missing_item_is_not_found(client, view_db):
     view_db(None)

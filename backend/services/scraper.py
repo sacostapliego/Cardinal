@@ -1,19 +1,12 @@
 import html
 import requests
 from bs4 import BeautifulSoup
-import ipaddress
 import json
 import re
-import socket
-import time
 import random
 from urllib.parse import urljoin, urlparse
 
-# Redirects are followed by hand so every hop gets the address check below.
-MAX_REDIRECTS = 5
-# Product pages are big, but not this big. Stops a link to a huge file being
-# read into memory.
-MAX_PAGE_BYTES = 5 * 1024 * 1024
+from services.page_fetch import fetch_page
 
 # --- User Agent Pool (realistic desktop browsers) ---
 USER_AGENTS = [
@@ -80,57 +73,6 @@ def clean_amazon_url(url: str) -> str:
     parsed = urlparse(url)
     base = f"https://{parsed.netloc}{parsed.path}"
     return base.split("/ref=")[0]
-
-
-def is_public_address(hostname: str) -> bool:
-    """
-    The server fetches whatever link a user pastes, so a link must not be able to
-    point it at itself, the host's metadata service or anything else on a private
-    network. Every address the name resolves to has to be public.
-    """
-    try:
-        addresses = socket.getaddrinfo(hostname, None)
-    except (socket.gaierror, UnicodeError):
-        return False
-
-    return bool(addresses) and all(
-        ipaddress.ip_address(info[4][0]).is_global for info in addresses
-    )
-
-
-def check_fetchable(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("not a web address")
-    if parsed.port not in (None, 80, 443):
-        raise ValueError("unusual port")
-    if not is_public_address(parsed.hostname):
-        raise ValueError("not a public address")
-
-
-def fetch_page(session: requests.Session, url: str, headers: dict) -> requests.Response:
-    """GET a page, checking the address of every hop and capping the size."""
-    for _ in range(MAX_REDIRECTS + 1):
-        check_fetchable(url)
-        response = session.get(url, headers=headers, timeout=15, allow_redirects=False, stream=True)
-
-        if response.is_redirect:
-            url = urljoin(url, response.headers["location"])
-            response.close()
-            continue
-
-        response.raise_for_status()
-
-        content = b""
-        for chunk in response.iter_content(64 * 1024):
-            content += chunk
-            if len(content) > MAX_PAGE_BYTES:
-                response.close()
-                raise ValueError("page too large")
-        response._content = content
-        return response
-
-    raise ValueError("too many redirects")
 
 
 def meta_content(soup: BeautifulSoup, *names: str):
@@ -431,11 +373,10 @@ def scrape_url(url: str):
     amazon = is_amazon_host(urlparse(url).hostname or "")
     if amazon:
         url = clean_amazon_url(url)
-    session = requests.Session()
     headers = get_headers()
 
     try:
-        response = fetch_page(session, url, headers)
+        response = fetch_page(url, headers)
         soup = BeautifulSoup(response.content, "html.parser")
 
         if is_block_page(soup):
@@ -466,6 +407,8 @@ def scrape_url(url: str):
         if e.response.status_code in (401, 403, 429, 503):
             return {"error": BLOCKED_MESSAGE}
         return {"error": f"HTTP error: {e.response.status_code}"}
+    except requests.exceptions.Timeout:
+        return {"error": "That page took too long to load."}
     except ValueError:
         return {"error": "That link cannot be fetched"}
     except requests.exceptions.RequestException:
@@ -473,7 +416,4 @@ def scrape_url(url: str):
     except Exception as e:
         print(f"Scraper error for {url}: {e}")
         return {"error": "Could not read that page"}
-    finally:
-        # Pacing for Amazon's bot detection; other shops do not need the wait
-        if amazon:
-            time.sleep(random.uniform(2, 4))
+

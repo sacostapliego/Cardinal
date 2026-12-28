@@ -7,4 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Not root, so a break-in through the app does not own the container
+RUN useradd --no-create-home app
+USER app
+
 CMD uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}
