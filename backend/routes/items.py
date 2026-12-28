@@ -253,7 +253,9 @@ def read_wishlist_items(
         selectinload(WishListItem.contributions)
     ).filter(
         WishListItem.user_id == current_user["user_id"]
-    ).offset(skip).limit(limit).all()
+    # A fixed order: without one Postgres can move a row once it is claimed, and
+    # the owner of a blind list would see the item change place.
+    ).order_by(WishListItem.created_at, WishListItem.id).offset(skip).limit(limit).all()
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
@@ -284,7 +286,8 @@ def get_items_by_wishlist(
         selectinload(WishListItem.contributions)
     ).filter(
         WishListItem.wishlist_id == wishlist_id
-    ).all()
+    # Fixed order, for the same reason as in read_wishlist_items
+    ).order_by(WishListItem.created_at, WishListItem.id).all()
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
@@ -488,7 +491,7 @@ def get_item_image(
         response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
 
         # Return the image with proper content type
-        return image_response(response)
+        return image_response(response, cacheable=image_token_matches(item.image, t))
 
     except Exception as e:
         print(f"Error retrieving item image: {str(e)}")
@@ -534,6 +537,14 @@ def read_public_wishlist_items(
         viewer_user_id=viewer_user_id,
         viewer_guest_session_id=viewer_guest_session_id
     )
+
+def _keep_updated_at(item: WishListItem) -> None:
+    """
+    updated_at means 'the owner edited this'. The owner of a blind list can see
+    it, so a claim must not move it. Setting the column to itself is what stops
+    the model's onupdate; migration 007 does the same for the database trigger.
+    """
+    item.updated_at = WishListItem.updated_at
 
 """ Claim an item for purchase """
 @router.post('/{item_id}/claim')
@@ -596,6 +607,7 @@ def claim_item(
     # Pinned now, not read later: if the owner opens the list afterwards, this
     # claim stays hidden from them. See design/wishlist/visibility-modes.md.
     item.claimed_under_mode = wishlist.visibility_mode
+    _keep_updated_at(item)
 
     db.commit()
     db.refresh(item)
@@ -632,6 +644,7 @@ def unclaim_item(
     item.claimed_by_name = None
     item.claimed_at = None
     item.claimed_under_mode = None
+    _keep_updated_at(item)
 
     db.commit()
     db.refresh(item)

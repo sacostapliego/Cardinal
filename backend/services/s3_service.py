@@ -90,21 +90,33 @@ async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     url = f"https://{BUCKET_NAME}.s3.amazonaws.com/{s3_path}"
     return url
 
-def image_response(s3_object: dict) -> Response:
+def image_response(s3_object: dict, cacheable: bool = False) -> Response:
     """
     Turn an S3 get_object result into a response. Objects uploaded before
     validation existed can hold anything, so a stored type that is not an image is
     never echoed back: an HTML file served as text/html would run on the API's
     domain.
+
+    Pass cacheable only when the URL carried a valid image_token. The token
+    changes with the image, so that URL can never go stale; without one, a
+    replaced image would keep showing the old picture.
     """
     content_type = s3_object.get('ContentType', 'image/jpeg')
     if content_type not in SERVABLE_CONTENT_TYPES:
         content_type = 'application/octet-stream'
 
+    headers = {'X-Content-Type-Options': 'nosniff'}
+    if cacheable:
+        # private: only the viewer's browser keeps it, not a shared proxy
+        headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+        # An <img> load has no CORS headers. Without this the browser could hand
+        # that copy to the item form's fetch() of the same URL, which would fail.
+        headers['Vary'] = 'Origin'
+
     return Response(
         content=s3_object['Body'].read(),
         media_type=content_type,
-        headers={'X-Content-Type-Options': 'nosniff'}
+        headers=headers
     )
 
 def image_token(url: Optional[str]) -> Optional[str]:

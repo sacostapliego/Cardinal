@@ -57,12 +57,14 @@ limiter = RateLimiter()
 
 def client_ip(request: Request) -> str:
     """
-    The caller's address. Render sits behind Cloudflare, which overwrites these
-    two headers. X-Forwarded-For is a fallback only because a client can set its
-    first entry itself, and because without any header every visitor would share
-    the proxy's address and one bucket.
+    The caller's address. Render sits behind Cloudflare, which always overwrites
+    CF-Connecting-IP. True-Client-IP is not read: Cloudflare only sets it on some
+    plans, so otherwise it is whatever the caller sent. X-Forwarded-For is a
+    fallback only because a client can set its first entry itself, and because
+    without any header every visitor would share the proxy's address and one
+    bucket.
     """
-    ip = request.headers.get('true-client-ip') or request.headers.get('cf-connecting-ip')
+    ip = request.headers.get('cf-connecting-ip')
     if ip:
         return ip.strip()
 

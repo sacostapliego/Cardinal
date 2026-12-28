@@ -39,3 +39,9 @@ Link scraper:
 Background removal:
 
 - [ ] `desktop/src/components/items/ItemForm.tsx:154` — use Cloudflare Images `segment=foreground` for regular photos, test on a free account first (free for 5,000 unique images a month, then fails with no charge)
+
+AWS services worth using (S3 is already connected):
+
+- [ ] CloudFront — serve S3 images directly instead of sending every one through the API. Free up to 1 TB and 10 million requests a month. Images on private lists would need signed links, to keep what `image_token` does now
+- [ ] SES — send the verification and password reset emails the security items above are waiting on. Roughly $0.10–0.16 per 1,000 emails, depending on the plan. Not needed if login moves to Supabase Auth, which covers both
+- [ ] Lambda — run background removal (`_remove_white_background` in `routes/items.py`) off the API server; a 1200px image took 1.9 seconds on a PC. Free up to 1 million requests and 400,000 GB-seconds a month. Moving that code into the browser would be simpler and also free, and Cloudflare Images (above) is the other option

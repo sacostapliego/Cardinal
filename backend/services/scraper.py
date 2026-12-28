@@ -5,7 +5,6 @@ import ipaddress
 import json
 import re
 import socket
-import time
 import random
 from urllib.parse import urljoin, urlparse
 
@@ -473,7 +472,4 @@ def scrape_url(url: str):
     except Exception as e:
         print(f"Scraper error for {url}: {e}")
         return {"error": "Could not read that page"}
-    finally:
-        # Pacing for Amazon's bot detection; other shops do not need the wait
-        if amazon:
-            time.sleep(random.uniform(2, 4))
+

@@ -347,7 +347,10 @@ def get_wishlist_thumbnail(
 
         s3_response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
 
-        return image_response(s3_response)
+        return image_response(
+            s3_response,
+            cacheable=image_token_matches(db_wishlist.thumbnail_image, t)
+        )
 
     except Exception as e:
         print(f"Error retrieving wishlist thumbnail: {str(e)}")

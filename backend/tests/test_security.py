@@ -23,6 +23,7 @@ from PIL import Image
 from main import app
 from middleware.auth import JWT_SECRET, session_stamp
 from models.base import get_db
+from models.item import WishListItem
 from routes import auth as auth_routes
 from routes import items as item_routes
 from routes import wishlists as wishlist_routes
@@ -69,6 +70,7 @@ class StubDb:
         self.query_chain = MagicMock()
         self.query_chain.filter.return_value = self.query_chain
         self.query_chain.options.return_value = self.query_chain
+        self.query_chain.order_by.return_value = self.query_chain
         self.query_chain.offset.return_value = self.query_chain
         self.query_chain.limit.return_value = self.query_chain
         self.query_chain.first.return_value = first_result
@@ -373,7 +375,7 @@ def test_ordinary_links_are_allowed(url):
 def test_login_is_limited_per_address(client, use_db):
     use_db(None)
     body = {'email': 'a@example.com', 'password': 'wrong'}
-    headers = {'True-Client-IP': '203.0.113.1'}
+    headers = {'CF-Connecting-IP': '203.0.113.1'}
 
     statuses = [
         client.post('/auth/login', json={**body, 'email': f'{i}@example.com'}, headers=headers).status_code
@@ -388,15 +390,31 @@ def test_one_visitor_does_not_use_up_anothers_limit(client, use_db):
         client.post(
             '/auth/login',
             json={'email': f'{i}@example.com', 'password': 'wrong'},
-            headers={'True-Client-IP': '203.0.113.1'}
+            headers={'CF-Connecting-IP': '203.0.113.1'}
         )
 
     response = client.post(
         '/auth/login',
         json={'email': 'x@example.com', 'password': 'wrong'},
-        headers={'True-Client-IP': '203.0.113.2'}
+        headers={'CF-Connecting-IP': '203.0.113.2'}
     )
     assert response.status_code == 401
+
+def test_a_made_up_address_header_does_not_dodge_the_limit(client, use_db):
+    use_db(None)
+    for i in range(10):
+        client.post(
+            '/auth/login',
+            json={'email': f'user{i}@example.com', 'password': 'wrong'},
+            headers={'CF-Connecting-IP': '203.0.113.1', 'True-Client-IP': f'198.51.100.{i}'}
+        )
+
+    response = client.post(
+        '/auth/login',
+        json={'email': 'other@example.com', 'password': 'wrong'},
+        headers={'CF-Connecting-IP': '203.0.113.1', 'True-Client-IP': '198.51.100.99'}
+    )
+    assert response.status_code == 429
 
 def test_rotating_addresses_does_not_get_more_guesses_at_one_account(client, use_db):
     use_db(None)
@@ -404,7 +422,7 @@ def test_rotating_addresses_does_not_get_more_guesses_at_one_account(client, use
         client.post(
             '/auth/login',
             json={'email': 'victim@example.com', 'password': 'guess'},
-            headers={'True-Client-IP': f'203.0.113.{i}'}
+            headers={'CF-Connecting-IP': f'203.0.113.{i}'}
         ).status_code
         for i in range(11)
     ]
@@ -537,6 +555,42 @@ def test_a_private_list_thumbnail_needs_its_token(client, use_db, s3):
     assert client.get(f'/wishlists/{wishlist.id}/thumbnail').status_code == 404
     token = s3_service.image_token(IMAGE_URL)
     assert client.get(f'/wishlists/{wishlist.id}/thumbnail?t={token}').status_code == 200
+
+def test_only_an_image_loaded_with_its_token_is_cached(client, use_db, s3):
+    item = image_item(is_public=True)
+    use_db(item)
+    s3.get_object.side_effect = lambda **_: {
+        'ContentType': 'image/png', 'Body': io.BytesIO(png_bytes())
+    }
+
+    with_token = client.get(
+        f'/wishlist/{item.id}/image', params={'t': s3_service.image_token(item.image)}
+    )
+    assert 'immutable' in with_token.headers['Cache-Control']
+    assert 'Origin' in with_token.headers['Vary']
+
+    # This URL stays the same when the image is replaced, so it must not be kept
+    for params in ({}, {'t': 'wrong'}):
+        response = client.get(f'/wishlist/{item.id}/image', params=params)
+        assert response.status_code == 200
+        assert 'Cache-Control' not in response.headers
+
+@pytest.mark.parametrize('method', ['post', 'delete'])
+def test_a_claim_does_not_move_the_edit_time(client, use_db, method):
+    claimer = make_user()
+    item = SimpleNamespace(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), wishlist_id=uuid.uuid4(), is_contribution=False,
+        claimed_by_user_id=claimer.id if method == 'delete' else None,
+        claimed_by_guest_session_id=None, claimed_by_name=None, updated_at=None
+    )
+    db = use_db(None)
+    db.query_chain.first.side_effect = [claimer, item, SimpleNamespace(visibility_mode='blind')]
+
+    response = getattr(client, method)(f'/wishlist/{item.id}/claim', headers=bearer(claimer))
+
+    assert response.status_code == 200
+    # The column set to itself, which keeps the model's onupdate from firing
+    assert item.updated_at is WishListItem.updated_at
 
 def test_replacing_an_image_changes_its_token():
     other = IMAGE_URL.replace('a.png', 'b.png')
