@@ -20,6 +20,8 @@ s3_client = boto3.client(
 )
 
 BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
+# Every stored image URL starts with this; the rest is the object's key.
+BUCKET_URL_PREFIX = f"https://{BUCKET_NAME}.s3.amazonaws.com/"
 
 # The client compresses to 2 MB at most; this leaves room for the larger PNG that
 # background removal hands back.
@@ -67,15 +69,17 @@ def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
 
     return content, image_format
 
-# ?size=small on the image routes. Wide enough for a grid tile on a phone, where
-# one point is three pixels.
+# ?size=small on the image routes
 ImageSize = Literal['small']
-SMALL_SIDE = 600
 
-def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
+def upload_file_to_s3(file: UploadFile, folder: str = '', small_copy: bool = False) -> str:
     """
     Upload an image to S3 and return the URL. Waits on the network, so only call it
     from a plain `def` route: in an `async def` one, every other request waits too.
+
+    small_copy also stores a small version beside it, for item photos: rows and
+    grids show them at 40-250px, so sending the full photo wastes most of the
+    bytes. See design/backend/improving-performance.md.
     """
     file_content, image_format = read_image_upload(file)
     extension, content_type = IMAGE_FORMATS[image_format]
@@ -85,7 +89,6 @@ def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     s3_path = f"{folder}/{unique_filename}" if folder else unique_filename
 
     try:
-        # Upload to S3
         s3_client.put_object(
             Bucket=BUCKET_NAME,
             Key=s3_path,
@@ -95,9 +98,100 @@ def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     except ClientError as e:
         raise Exception(f"AWS S3 error: {str(e)}")
 
+    if small_copy:
+        store_small_image(s3_path, file_content)
+
     # Generate URL
-    url = f"https://{BUCKET_NAME}.s3.amazonaws.com/{s3_path}"
+    url = f"{BUCKET_URL_PREFIX}{s3_path}"
     return url
+
+# Small copies ----------------------------------------------------------------
+
+# Longest side of the small copy. The largest tile is about 250 CSS pixels, so
+# this stays sharp on a 2x screen.
+SMALL_IMAGE_SIDE = 512
+SMALL_IMAGE_QUALITY = 80
+
+def s3_key(url: str) -> str:
+    """The object key of a URL stored for an image in this bucket."""
+    if not url.startswith(BUCKET_URL_PREFIX):
+        raise ValueError('Not an image in this bucket')
+    return url[len(BUCKET_URL_PREFIX):]
+
+def small_key(key: str) -> str:
+    """
+    Where the small copy of `key` lives. Derived from the original's key rather
+    than stored in the database, so no migration is needed.
+    """
+    stem = key.rsplit('.', 1)[0]
+    return f"small/{stem}.webp"
+
+def make_small_image(content: bytes) -> bytes:
+    """A WebP no larger than SMALL_IMAGE_SIDE on either side."""
+    with Image.open(io.BytesIO(content), formats=tuple(IMAGE_FORMATS)) as image:
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ValueError('Image dimensions are too large')
+        if getattr(image, 'is_animated', False):
+            raise ValueError('A small copy would lose the animation')
+        # Lets a JPEG decode at a fraction of its size, which is most of the cost
+        image.draft('RGB', (SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE))
+        # Older uploads may rely on EXIF to stand the right way up; the copy
+        # drops EXIF, so turn the pixels instead
+        small = ImageOps.exif_transpose(image)
+        small = small.convert('RGBA' if small.has_transparency_data else 'RGB')
+        small.thumbnail((SMALL_IMAGE_SIDE, SMALL_IMAGE_SIDE), Image.Resampling.LANCZOS)
+
+        output = io.BytesIO()
+        small.save(output, format='WEBP', quality=SMALL_IMAGE_QUALITY, method=4)
+        return output.getvalue()
+
+def store_small_image(key: str, content: bytes) -> bool:
+    """
+    Make and store the small copy of an image already in the bucket. Never
+    raises: a failure here must not fail the upload, and _small_object tries
+    again when the small copy is first asked for.
+    """
+    try:
+        s3_client.put_object(
+            Bucket=BUCKET_NAME,
+            Key=small_key(key),
+            Body=make_small_image(content),
+            ContentType='image/webp'
+        )
+        return True
+    except Exception as e:
+        print(f"Could not store small image for {key}: {str(e)}")
+        return False
+
+def _small_object(key: str) -> dict:
+    """
+    The small copy of an image, made now if it does not exist yet: an image from
+    before small copies, a list thumbnail or a profile picture. One that cannot be
+    shrunk is sent as it is.
+    """
+    try:
+        return _get_object(small_key(key))
+    except ClientError:
+        pass  # not made yet; S3 says 'access denied' or 'no such key' by permission
+
+    original = _get_object(key)
+    content = original['Body'].read()
+    try:
+        small = make_small_image(content)
+    except Exception as e:
+        print(f"Could not shrink {key}: {str(e)}")
+        return {**original, 'Body': io.BytesIO(content)}
+
+    try:
+        s3_client.put_object(
+            Bucket=BUCKET_NAME, Key=small_key(key), Body=small, ContentType='image/webp'
+        )
+    except ClientError as e:
+        # Still worth sending; it is just made again next time
+        print(f"Could not store small image for {key}: {str(e)}")
+    return {'ContentType': 'image/webp', 'Body': io.BytesIO(small)}
+
+# Serving ---------------------------------------------------------------------
 
 def image_response(s3_object: dict, headers: Optional[dict] = None) -> Response:
     """
@@ -143,70 +237,15 @@ def serve_image(
         return Response(status_code=304, headers=headers)
 
     try:
-        key = _key_from_url(url)
+        key = s3_key(url)
         s3_object = _small_object(key) if size == 'small' else _get_object(key)
         return image_response(s3_object, headers)
     except Exception as e:
         print(f"Error retrieving image: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve image")
 
-def _key_from_url(url: str) -> str:
-    # Format: https://bucket-name.s3.amazonaws.com/wishlist_images/image-id.jpg
-    return url.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-
 def _get_object(key: str) -> dict:
     return s3_client.get_object(Bucket=BUCKET_NAME, Key=key)
-
-def _small_key(key: str) -> str:
-    """Beside the original, so the same bucket permissions cover it."""
-    return f'{key}.small.webp'
-
-def _small_object(key: str) -> dict:
-    """
-    The small copy of an image, made the first time somebody asks for it. That way
-    images uploaded before small copies existed need no migration.
-    """
-    try:
-        return _get_object(_small_key(key))
-    except ClientError:
-        pass  # not made yet; S3 says 'access denied' or 'no such key' by permission
-
-    original = _get_object(key)
-    content = original['Body'].read()
-    small = shrink_image(content)
-    if small is None:
-        return {**original, 'Body': io.BytesIO(content)}
-
-    try:
-        s3_client.put_object(
-            Bucket=BUCKET_NAME, Key=_small_key(key), Body=small, ContentType='image/webp'
-        )
-    except ClientError as e:
-        # Still worth sending; it is just made again next time
-        print(f"Could not save a small image: {str(e)}")
-    return {'ContentType': 'image/webp', 'Body': io.BytesIO(small)}
-
-def shrink_image(content: bytes) -> Optional[bytes]:
-    """A WebP no larger than SMALL_SIDE, or None if the original should be used."""
-    try:
-        with Image.open(io.BytesIO(content), formats=tuple(IMAGE_FORMATS)) as image:
-            # A GIF may be animated, and this would keep only its first frame
-            if image.format == 'GIF' or image.width * image.height > MAX_IMAGE_PIXELS:
-                return None
-            # Lets a big JPEG be read at a fraction of its size
-            image.draft('RGB', (SMALL_SIDE * 2, SMALL_SIDE * 2))
-            # Phones store rotation as a note, which WebP output would lose
-            image = ImageOps.exif_transpose(image)
-            image = image.convert('RGBA' if image.has_transparency_data else 'RGB')
-            image.thumbnail((SMALL_SIDE, SMALL_SIDE))
-            buffer = io.BytesIO()
-            image.save(buffer, 'WEBP', quality=80)
-    except Exception as e:
-        print(f"Could not shrink an image: {str(e)}")
-        return None
-
-    small = buffer.getvalue()
-    return small if len(small) < len(content) else None
 
 def image_token(url: Optional[str]) -> Optional[str]:
     """
@@ -227,15 +266,51 @@ def image_token_matches(url: Optional[str], token: Optional[str]) -> bool:
     expected = image_token(url)
     return bool(expected and token) and hmac.compare_digest(expected, token)
 
+def copy_file_in_s3(url: str, folder: str = '') -> str:
+    """
+    Copy an already-stored image to a new key and return the new URL.
+
+    A copied item gets its own file rather than sharing the original's, because
+    deleting an item deletes its image - a shared file would vanish from the
+    other item too. The copy happens inside S3, so the bytes never pass through
+    the API. Its small copy comes along when there is one.
+    """
+    source_key = s3_key(url)
+    extension = source_key.rsplit('.', 1)[-1] if '.' in source_key else 'png'
+    unique_filename = f"{uuid.uuid4().hex}.{extension}"
+    new_key = f"{folder}/{unique_filename}" if folder else unique_filename
+
+    try:
+        s3_client.copy_object(
+            Bucket=BUCKET_NAME,
+            Key=new_key,
+            CopySource={'Bucket': BUCKET_NAME, 'Key': source_key},
+        )
+    except ClientError as e:
+        raise Exception(f"AWS S3 error: {str(e)}")
+
+    try:
+        s3_client.copy_object(
+            Bucket=BUCKET_NAME,
+            Key=small_key(new_key),
+            CopySource={'Bucket': BUCKET_NAME, 'Key': small_key(source_key)},
+        )
+    except ClientError:
+        # The original has no small copy yet; the copy falls back the same way
+        pass
+
+    return f"{BUCKET_URL_PREFIX}{new_key}"
+
 def delete_file_from_s3(url: str) -> bool:
     """
-    Delete a file from S3 using its URL, along with its small copy
+    Delete a file from S3 using its URL, and its small copy if it has one.
+    S3 answers a delete of a missing key with success, so images that never had
+    a small copy need no special case.
     """
     try:
-        key = _key_from_url(url)
-        # Deleting a key that does not exist is not an error in S3
-        for k in (key, _small_key(key)):
-            s3_client.delete_object(Bucket=BUCKET_NAME, Key=k)
+        key = s3_key(url)
+        s3_client.delete_object(Bucket=BUCKET_NAME, Key=key)
+        s3_client.delete_object(Bucket=BUCKET_NAME, Key=small_key(key))
         return True
     except Exception:
         return False

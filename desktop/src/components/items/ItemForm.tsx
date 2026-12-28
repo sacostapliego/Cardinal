@@ -13,12 +13,21 @@ import {
   NativeSelect,
   Switch,
 } from '@chakra-ui/react'
-import { LuImage, LuScissors, LuPlus, LuCheck } from 'react-icons/lu'
+import { LuImage, LuScissors, LuPlus, LuCheck, LuCrop } from 'react-icons/lu'
 import { COLORS } from '../../styles/common'
 import { toaster } from '../ui/toaster'
 import { wishlistAPI } from '../../services/wishlist'
 import imageCompression from 'browser-image-compression'
-import type { Wishlist } from '../../types/types'
+import type { ImageFit, Wishlist } from '../../types/types'
+import { ThumbnailCropper } from '../wishlists/ThumbnailCropper'
+
+/** Side of a cropped item photo, matching what the form compresses picked photos to. */
+const CROPPED_IMAGE_SIZE = 1200
+
+const FIT_OPTIONS: { value: ImageFit; label: string }[] = [
+  { value: 'contain', label: 'Whole photo' },
+  { value: 'cover', label: 'Fill square' },
+]
 
 export interface ItemFormData {
   name: string
@@ -33,6 +42,8 @@ export interface ItemFormData {
   isContribution?: boolean
   /** The owner's own head start, as typed. Only meaningful when contributing. */
   ownerSeedAmount?: string
+  /** 'contain' shows the whole photo on the list's colour; 'cover' fills the square. */
+  imageFit?: ImageFit
 }
 
 interface ItemFormProps {
@@ -79,7 +90,10 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
     const [priority, setPriority] = useState(initialValues.priority || 0)
     const [isContribution, setIsContribution] = useState(initialValues.isContribution || false)
     const [ownerSeedAmount, setOwnerSeedAmount] = useState(initialValues.ownerSeedAmount || '')
+    const [imageFit, setImageFit] = useState<ImageFit>(initialValues.imageFit || 'contain')
     const [isProcessingImage, setIsProcessingImage] = useState(false)
+    /** A local copy of the photo being cropped; null while the cropper is closed. */
+    const [cropSrc, setCropSrc] = useState<string | null>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
@@ -91,6 +105,8 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
       setPriority(initialValues.priority || 0)
       setIsContribution(initialValues.isContribution || false)
       setOwnerSeedAmount(initialValues.ownerSeedAmount || '')
+      setImageFit(initialValues.imageFit || 'contain')
+      setCropSrc(null)
     }, [initialValues])
 
     useImperativeHandle(ref, () => ({
@@ -107,6 +123,8 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
       setPriority(initialValues.priority || 0)
       setIsContribution(initialValues.isContribution || false)
       setOwnerSeedAmount(initialValues.ownerSeedAmount || '')
+      setImageFit(initialValues.imageFit || 'contain')
+      setCropSrc(null)
     }
 
     const compressImage = async (file: File): Promise<File> => {
@@ -146,6 +164,51 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
           description: 'Failed to process image',
           type: 'error',
         })
+      } finally {
+        setIsProcessingImage(false)
+      }
+    }
+
+    /**
+     * Open the cropper. A photo already saved on the item is served by the API,
+     * so it is copied to a local blob first - drawing a remote image straight
+     * onto the cropper's canvas would block saving the result.
+     */
+    const openCropper = async () => {
+      if (!image) return
+      if (image.startsWith('data:') || image.startsWith('blob:')) {
+        setCropSrc(image)
+        return
+      }
+      setIsProcessingImage(true)
+      try {
+        const blob = await (await fetch(image)).blob()
+        setCropSrc(URL.createObjectURL(blob))
+      } catch (error) {
+        console.error('Error loading image for cropping:', error)
+        toaster.create({
+          title: 'Error',
+          description: 'Could not open this photo for adjusting.',
+          type: 'error',
+        })
+      } finally {
+        setIsProcessingImage(false)
+      }
+    }
+
+    const closeCropper = () => {
+      if (cropSrc?.startsWith('blob:')) URL.revokeObjectURL(cropSrc)
+      setCropSrc(null)
+    }
+
+    const handleCropComplete = async (blob: Blob) => {
+      closeCropper()
+      setIsProcessingImage(true)
+      try {
+        const cropped = await compressImage(new File([blob], 'item-image.png', { type: 'image/png' }))
+        const reader = new FileReader()
+        reader.onloadend = () => setImage(reader.result as string)
+        reader.readAsDataURL(cropped)
       } finally {
         setIsProcessingImage(false)
       }
@@ -234,6 +297,7 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
           priority,
           wishlistId: selectedWishlistId,
           isContribution,
+          imageFit,
           // Only sent when contributing - the API rejects a seed amount on an
           // item that is not taking contributions.
           ownerSeedAmount: isContribution ? ownerSeedAmount : '',
@@ -309,6 +373,19 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
             onChange={handleImageSelect}
             style={{ display: 'none' }}
           />
+          {cropSrc ? (
+            <Box maxW="300px">
+              <ThumbnailCropper
+                imageSrc={cropSrc}
+                onCropComplete={handleCropComplete}
+                onCancel={closeCropper}
+                allowZoomOut
+                startFitted={imageFit !== 'cover'}
+                outputSize={CROPPED_IMAGE_SIZE}
+                saveLabel="Done"
+              />
+            </Box>
+          ) : (
           <Box
             cursor="pointer"
             onClick={() => fileInputRef.current?.click()}
@@ -325,7 +402,11 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
             {isProcessingImage ? (
               <Spinner size="lg" color={COLORS.primary} />
             ) : image ? (
-              <Image src={image} alt="Preview" objectFit="contain" w="100%" h="100%" p={4} />
+              imageFit === 'cover' ? (
+                <Image src={image} alt="Preview" objectFit="cover" w="100%" h="100%" />
+              ) : (
+                <Image src={image} alt="Preview" objectFit="contain" w="100%" h="100%" p={4} />
+              )
             ) : (
               <VStack color={COLORS.text.muted}>
                 <LuImage size={40} />
@@ -333,10 +414,41 @@ export const ItemForm = forwardRef<ItemFormRef, ItemFormProps>(
               </VStack>
             )}
           </Box>
+          )}
+
+          {/* How the photo sits in its square */}
+          {image && !cropSrc && (
+            <HStack mt={3} gap={0} maxW="300px" bg={COLORS.cardDarkLight} borderRadius="md" p={1}>
+              {FIT_OPTIONS.map((option) => (
+                <Button
+                  key={option.value}
+                  size="sm"
+                  flex={1}
+                  variant="ghost"
+                  onClick={() => setImageFit(option.value)}
+                  bg={imageFit === option.value ? COLORS.cardGray : 'transparent'}
+                  color={imageFit === option.value ? COLORS.text.primary : COLORS.text.secondary}
+                  aria-pressed={imageFit === option.value}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </HStack>
+          )}
 
           {/* Image Actions */}
-          {image && (
+          {image && !cropSrc && (
             <HStack mt={2} gap={2}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={openCropper}
+                disabled={isProcessingImage}
+                color={COLORS.text.primary}
+              >
+                <LuCrop />
+                Adjust
+              </Button>
               <Button
                 size="sm"
                 variant="ghost"

@@ -96,6 +96,7 @@ export function AddItemModal({ isOpen, onClose, preSelectedWishlistId, preferred
         wishlist_id: selectedWishlistId,
         is_purchased: false,
         is_contribution: formData.isContribution || false,
+        image_fit: formData.imageFit || 'contain',
         // Only sent on a contribution item; the API rejects it otherwise.
         owner_seed_amount:
           formData.isContribution && formData.ownerSeedAmount

@@ -7,7 +7,7 @@ Fix soon, from the backend security review:
 - [ ] `src/views/SettingsPage.tsx:211` (desktop) — Reset Password is a stub, and changing a password is the only way to revoke a stolen 90-day token
 - [ ] `src/utils/storage.ts:23` (desktop) — Safari can clear localStorage and script-set cookies after 7 days, so iPhone users may sign in more often than 90 days
 
-Sending email, once there is a domain (needed for the email and password items above):
+Password reset and email verification ("Forgot password?" on the login page; needs a domain to send from, and unblocks the email and password items above):
 
 - [ ] Buy the domain on Vercel, where the site already is. The site can stay on `vercel.app`; the domain can be used for email only
 - [ ] SES console, same region as the S3 bucket: create an identity for the domain with Easy DKIM on. It lists three CNAME records
@@ -15,7 +15,11 @@ Sending email, once there is a domain (needed for the email and password items a
 - [ ] Wait for SES to show the domain as verified, then request production access. Until AWS approves it, SES only sends to addresses verified by hand
 - [ ] IAM: allow `ses:SendEmail` for the AWS user the API already uses, limited to this domain
 - [ ] Render: add a `SES_FROM_EMAIL` variable, such as `noreply@<domain>`
-- [ ] Code: send through the SES API with `boto3`, not SMTP, because free Render services block the SMTP ports. Then build password reset first, then verifying a new email, then the register change
+- [ ] Code: send through the SES API with `boto3`, not SMTP, because free Render services block the SMTP ports. Then build password reset first (below), then verifying a new email, then the register change
+- [ ] Migration: `password_reset_tokens` table (`user_id`, `token_hash`, `expires_at`, `used_at`)
+- [ ] `POST /auth/forgot-password` — rate limited; always answers "if that account exists, we sent a link" so it never reveals whether an email is registered; stores only a SHA-256 hash of a `secrets.token_urlsafe(32)` token, valid 30–60 minutes
+- [ ] `POST /auth/reset-password` — checks the hash, expiry and that it is unused, applies the 8-character minimum and bcrypt, and marks the token used. Changing the password already signs out every device (`session_stamp` in `middleware/auth.py`)
+- [ ] Desktop: "Forgot password?" link on the login page, a request page and a `/auth/reset?token=` page; replace the stub in `SettingsPage.tsx`
 - [ ] Optional, to move the site to the domain too: add it to the Vercel project, then update `allow_origins` in `main.py`, `PUBLIC_FRONTEND_URL` on Render, `NEXT_PUBLIC_APP_URL` on Vercel, and the hardcoded `cardinalwishlist.vercel.app` in `routes/wishlists.py`
 
 Link scraper:

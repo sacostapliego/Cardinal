@@ -1,6 +1,4 @@
 ### TODO:
-- Item display option: let users choose how to display their item — the current method, or a
-  "cover" option (image fills the card)
 - Collaboration wishlist: is there a way for multiple users to edit one wishlist (add, remove and
   edit items)?
 ----
@@ -67,3 +65,49 @@ Every change is phone-only (`mdDown` / `base`) — desktop stays as it is.
 - Claiming a contribution item is refused with a readable message
 - Turning contributions off after a pledge is refused with a readable message
 - Contribution panel at 375px
+
+
+### December 2026
+- [ ] **Back / next arrows on the item page** (on hold) — see the plan below.
+- [ ] **Small photo copies for old photos** (optional) — each one is made the first time it is viewed.
+  Running `backend/scripts/make_small_photos.py` (`--dry-run` first) makes them all ahead of time.
+- [ ] **Move the backend to Fly.io** (January) — `design/backend/fly-migration.md`.
+
+Loading speed, before any animation work:
+- [ ] Measure the live site first (server, images or the page's own code), so the slowest part gets
+  fixed first
+- [ ] `src/hooks/useWislistDetail.ts` — a list's items are asked for as private first, and as public only
+  once that fails. Guests can skip straight to the public request
+- [ ] `src/views/WishlistPage.tsx` (`loadWishlist`) — opening one list signed in first loads all of your
+  lists and all of your saved ones, then the list itself. Guests wait for the list, then for a second
+  request to get the owner's name
+- [ ] `public/landing/` — the demo pictures and screenshots are 0.6 to 2.9 MB PNGs (`cat.png` is the
+  largest). Resized WebP copies would be a small fraction of that
+- [ ] `src/views/WishlistPage.tsx` — the page sits on "Loading..." text. Show placeholders shaped like
+  the page instead
+
+Then:
+- [ ] Animation polish
+- [ ] `src/app/wishlist/[id]/[itemId]/page.tsx` — the link preview image is built by joining the API
+  address to a full S3 address, so it is never a working link. Use the item image route
+
+Check by hand:
+- iPhone: tap each field in Add Item — no zoom; pinch-zoom on the page still works
+- Adjust a new photo and an already-saved one (owner of a private list); both save
+- Fill square on: wishlist rows, grid, item page, claimed cards (home + /items/claimed)
+- Copy 2 items (one with a photo) to another list; delete an original — the copy keeps its photo
+- Open an item from a list — no "Loading..."; claim it — the page does not flash
+
+#### Plan for the back / next arrows
+- **Which item is next:** the list's sort lives only in the list page's state today, so the item page
+  can't know it. Put it in the URL (`/wishlist/ID?sort=price-low`) and carry it onto the item link
+  (`/wishlist/ID/ITEM?sort=price-low`). The item page sorts the cached list the same way, using the
+  same sort function as the list, and takes the neighbours. A shared link with no `sort` uses the
+  default order, the same as the list shows.
+- **History:** step with `router.replace`, so Back still goes to the list rather than through every
+  item viewed.
+- **Speed and animation:** neighbours are already in the cache, so a step draws at once; also preload
+  the next/previous photos (`new Image().src = ...`). A short horizontal slide keyed on the item id,
+  plus swipe left/right on phones.
+- **Layout:** friends/guests `‹  [ Claim ]  ›` in the claim bar; owners just `‹  3 of 12  ›`.
+  Contribution items: arrows either side of the panel's button. Arrows hidden at the ends.

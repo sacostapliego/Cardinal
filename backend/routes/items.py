@@ -1,7 +1,8 @@
 import uuid
 import io
 import base64
-from fastapi import APIRouter, Depends, HTTPException, Form, Query, Request, Response, UploadFile, File
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, Header, HTTPException, Form, Query, Request, Response, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from sqlalchemy.orm import joinedload, selectinload
@@ -13,14 +14,17 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 from models import limits
 from models.wishlist import Wishlist
 from models.base import get_db
-from models.item import WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest
+from models.item import (
+    WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest,
+    CopyItemsRequest, ItemViewResponse
+)
 from middleware.auth import get_current_user, get_current_user_optional
 from services.guest_session import get_guest_token, resolve_guest_session
 from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
-    ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches,
-    read_image_upload, serve_image
+    ImageSize, copy_file_in_s3, delete_file_from_s3, image_token, image_token_matches,
+    read_image_upload, serve_image, upload_file_to_s3
 )
 from services.scraper import scrape_url
 
@@ -148,6 +152,12 @@ def _own_wishlist_id(
 
     return wishlist_uuid
 
+IMAGE_FITS = ('contain', 'cover')
+
+def _validate_image_fit(image_fit: Optional[str]) -> None:
+    if image_fit is not None and image_fit not in IMAGE_FITS:
+        raise HTTPException(status_code=400, detail='Image fit must be contain or cover')
+
 def _validate_contribution_fields(
     is_contribution: bool,
     owner_seed_amount: Optional[float]
@@ -184,6 +194,7 @@ def create_wishlist_item(
     # shows a running total instead of a progress bar.
     is_contribution: bool = Form(False),
     owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
+    image_fit: str = Form('contain'),
     # current_user/database session
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -191,6 +202,7 @@ def create_wishlist_item(
     try:
         _validate_contribution_fields(is_contribution, owner_seed_amount)
         _validate_item_url(url)
+        _validate_image_fit(image_fit)
 
         # process wishlist id
         wishlist_id = _own_wishlist_id(db, wishlist_id, current_user)
@@ -198,7 +210,7 @@ def create_wishlist_item(
         # handle image upload if provided
         image_url = None
         if image:
-            image_url = upload_file_to_s3(image, folder="wishlist_images")
+            image_url = upload_file_to_s3(image, folder="wishlist_images", small_copy=True)
 
         # create item
         item_data = {
@@ -211,7 +223,8 @@ def create_wishlist_item(
             "wishlist_id": wishlist_id,
             "image": image_url,
             "is_contribution": is_contribution,
-            "owner_seed_amount": owner_seed_amount
+            "owner_seed_amount": owner_seed_amount,
+            "image_fit": image_fit
         }
         
         db_item = WishListItem(
@@ -291,6 +304,67 @@ def get_items_by_wishlist(
     
     return serialize_items(items, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
+""" Everything the item page needs, in one request """
+@router.get('/{item_id}/view', response_model=ItemViewResponse)
+def read_item_view(
+    item_id: uuid.UUID,
+    wishlist_id: Optional[uuid.UUID] = Query(None),
+    authorization: Optional[str] = Header(None),
+    current_user: Optional[dict] = Depends(get_current_user_optional),
+    guest_token: Optional[str] = Depends(get_guest_token),
+    db: Session = Depends(get_db)
+):
+    """
+    The item, its list's title and colour, the owner's name and whether the
+    viewer is the owner. The item page used to piece this together from two to
+    five requests made one after another; see
+    design/backend/improving-performance.md.
+
+    Open to the list's owner, and to anyone when the list is shared - the same
+    rule as the list's own routes. Everything else is a 404, as is an item that
+    is not on `wishlist_id` when one is given, so a probe learns nothing.
+    """
+    # This may be the page's only request. Treating an expired login as a guest
+    # would tell owners their own item is missing; a 401 lets the site sign them out.
+    if authorization and not current_user:
+        raise HTTPException(status_code=401, detail='Invalid token')
+
+    item = db.query(WishListItem).options(
+        joinedload(WishListItem.claimed_by_user),
+        joinedload(WishListItem.claimed_by_guest_session),
+        # the serializer needs the list's visibility_mode, and the page needs
+        # its title, colour and owner
+        joinedload(WishListItem.wishlist).joinedload(Wishlist.user),
+        selectinload(WishListItem.contributions)
+    ).filter(WishListItem.id == item_id).first()
+
+    wishlist = item.wishlist if item else None
+    viewer_user_id = uuid.UUID(current_user["user_id"]) if current_user else None
+    is_owner = bool(wishlist and viewer_user_id and wishlist.user_id == viewer_user_id)
+
+    if (
+        not wishlist
+        or (wishlist_id and wishlist.id != wishlist_id)
+        or not (is_owner or wishlist.is_public)
+    ):
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    guest_session = None if is_owner else resolve_guest_session(db, guest_token, wishlist.id)
+    owner = wishlist.user
+
+    return ItemViewResponse(
+        item=serialize_item(
+            item,
+            viewer_user_id=viewer_user_id,
+            viewer_guest_session_id=guest_session.id if guest_session else None
+        ),
+        wishlist_id=wishlist.id,
+        wishlist_title=wishlist.title,
+        wishlist_color=wishlist.color,
+        owner_name=(owner.name or owner.username) if owner else None,
+        is_owner=is_owner,
+    )
+
 """ Get a single item """
 @router.get('/{item_id}', response_model=WishListItemResponse)
 def read_wishlist_item(
@@ -330,6 +404,7 @@ def update_wishlist_item(
     image: Optional[UploadFile] = File(None),
     is_contribution: Optional[bool] = Form(None),
     owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
+    image_fit: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -342,6 +417,7 @@ def update_wishlist_item(
         raise HTTPException(status_code=404, detail='Item not found')
     
     _validate_item_url(url)
+    _validate_image_fit(image_fit)
 
     # Process wishlist_id
     wishlist_uuid = _own_wishlist_id(db, wishlist_id, current_user)
@@ -361,6 +437,8 @@ def update_wishlist_item(
         db_item.priority = priority
     if wishlist_uuid is not None:
         db_item.wishlist_id = wishlist_uuid
+    if image_fit is not None:
+        db_item.image_fit = image_fit
 
     # Contribution mode, after the simple fields because switching it has
     # conditions the others do not.
@@ -388,7 +466,7 @@ def update_wishlist_item(
     # goes only after the commit, so a failed commit keeps it too.
     replaced_image = None
     if image:
-        new_image_url = upload_file_to_s3(image)
+        new_image_url = upload_file_to_s3(image, small_copy=True)
         replaced_image = db_item.image
         db_item.image = new_image_url
 
@@ -398,6 +476,87 @@ def update_wishlist_item(
 
     db.refresh(db_item)
     return serialize_item(db_item, viewer_user_id=uuid.UUID(current_user["user_id"]))
+
+''' Copy items onto another list '''
+@router.post('/copy', response_model=List[WishListItemResponse])
+def copy_items_to_wishlist(
+    request: CopyItemsRequest,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Copy some of the caller's items onto another of their lists, e.g. carrying
+    last year's birthday list into this Christmas.
+
+    A copy, not a move: the original list keeps its history. Only what the owner
+    wrote comes across - name, notes, price, link, priority, photo and the
+    contribution setting. Claims and pledges belong to the original item and
+    stay with it, so the copy always starts unclaimed with nothing chipped in.
+    Leaving them out also means a copy can never tell a blind owner anything.
+    """
+    target_id = _own_wishlist_id(db, str(request.wishlist_id), current_user)
+
+    # Only the caller's own items. Anything else is skipped exactly like an id
+    # that does not exist, so this cannot be used to probe other people's items.
+    item_ids = list(dict.fromkeys(request.item_ids))
+    sources = db.query(WishListItem).filter(
+        WishListItem.id.in_(item_ids),
+        WishListItem.user_id == current_user["user_id"]
+    ).all()
+
+    if not sources:
+        raise HTTPException(status_code=404, detail='No items to copy')
+
+    # Keep the order the client sent, which is the order the owner sees
+    position = {item_id: i for i, item_id in enumerate(item_ids)}
+    sources.sort(key=lambda item: position[item.id])
+
+    copied_images = []
+    copies = []
+    # Lists are read back by created_at, and the database gives every row of one
+    # commit the same time. A microsecond apart keeps the order above.
+    copied_at = datetime.now(timezone.utc)
+    try:
+        for i, source in enumerate(sources):
+            image_url = None
+            if source.image:
+                try:
+                    image_url = copy_file_in_s3(source.image, folder="wishlist_images")
+                    copied_images.append(image_url)
+                except Exception as e:
+                    # An old image that cannot be copied should not stop the
+                    # rest; the copy just arrives without a photo.
+                    print(f"Could not copy image for item {source.id}: {str(e)}")
+
+            copy = WishListItem(
+                user_id=source.user_id,
+                wishlist_id=target_id,
+                name=source.name,
+                description=source.description,
+                price=source.price,
+                url=source.url,
+                image=image_url,
+                image_fit=source.image_fit or 'contain',
+                priority=source.priority or 0,
+                is_purchased=False,
+                is_contribution=bool(source.is_contribution),
+                owner_seed_amount=source.owner_seed_amount if source.is_contribution else None,
+                created_at=copied_at + timedelta(microseconds=i),
+            )
+            db.add(copy)
+            copies.append(copy)
+
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        for url in copied_images:
+            delete_file_from_s3(url)
+        print(f"Error copying items: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error copying items")
+
+    for copy in copies:
+        db.refresh(copy)
+    return serialize_items(copies, viewer_user_id=uuid.UUID(current_user["user_id"]))
 
 ''' Delete an item '''
 @router.delete('/{item_id}', response_model=dict)
@@ -470,6 +629,9 @@ def get_item_image(
     """
     Get an item's image directly from S3. An item on a shared list is open to
     anyone, as the list is; any other needs the image_token sent with the item.
+
+    size=small serves the small copy, for rows and grids. It is made at upload,
+    or here the first time an older photo is asked for.
     """
     item = db.query(WishListItem).options(
         joinedload(WishListItem.wishlist)
@@ -483,12 +645,14 @@ def get_item_image(
     ):
         # The same answer as a missing item, so a probe learns nothing
         raise HTTPException(status_code=404, detail="Item image not found")
-    
-    url = item.image
-    # The rest is S3's time, so hand the database connection back first
+
+    image_url = item.image
+    # Hand the connection back before the download. A list page loads every
+    # photo at once, and holding a connection per photo for the whole S3 fetch
+    # used up the database pooler's 15 connections.
     db.close()
-    return serve_image(request, url, size, t)
-        
+    return serve_image(request, image_url, size, t)
+
 """ Get items from a public wishlist without authentication """
 @router.get('/public/{wishlist_id}', response_model=List[WishListItemResponse])
 def read_public_wishlist_items(
@@ -685,6 +849,7 @@ def get_my_claimed_items(
             "price": item.price,
             "image": item.image,
             "image_token": image_token(item.image),
+            "image_fit": item.image_fit or 'contain',
             "owner_id": str(item.user_id),
             "owner_name": owner.name if owner and owner.name else owner.username if owner else "Unknown",
             "wishlist_id": str(item.wishlist_id) if item.wishlist_id else None,

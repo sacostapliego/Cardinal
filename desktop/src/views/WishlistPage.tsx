@@ -17,6 +17,8 @@ import { userAPI } from '../services/user'
 import type { ApiError, WishlistVisibility } from '../types/types'
 import { SimpleGridView } from '../components/wishlists/SimpleGridView'
 import { useBackNavigation } from '../hooks/useBackNavigation'
+import { primeItems } from '../utils/itemCache'
+import { COLORS } from '../styles/common'
 
 interface Wishlist {
   id: string
@@ -95,6 +97,16 @@ function WishlistPage({ id }: WishlistPageProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(wishlist?.default_view || 'list')
 
   const { items, isLoading: itemsLoading, refetchItems } = useWishlistDetail(id, undefined, true)
+
+  // Hand the loaded items to the item page, so opening one draws instantly
+  useEffect(() => {
+    if (!wishlist || loading || itemsLoading) return
+    primeItems(user?.id, wishlist.id, items, {
+      wishlistColor: wishlist.color || COLORS.cardGray,
+      wishlistInfo: isOwner ? null : { name: wishlist.title || 'Wishlist', ownerName: ownerName || 'Unknown' },
+      isOwner,
+    })
+  }, [wishlist, loading, itemsLoading, items, isOwner, ownerName, user?.id])
 
   // Re-pin to the top once the header replaces the loading placeholder
   useScrollToTop(!authLoading && !loading && !itemsLoading)

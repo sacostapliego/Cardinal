@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import Dict, List, Optional
+from typing import List, Optional
 import uuid
 
 from models import limits
@@ -15,6 +15,7 @@ from models.saved_wishlist import SavedWishlist
 from middleware.auth import get_current_user
 from models.user import User
 
+from services.item_counts import item_counts
 from services.s3_service import (
     ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches, serve_image
 )
@@ -38,18 +39,6 @@ def validate_visibility_mode(mode: Optional[str]) -> Optional[str]:
             detail=f"visibility_mode must be one of {', '.join(VISIBILITY_MODES)}"
         )
     return mode
-
-def count_items(db: Session, wishlist_ids: List[uuid.UUID]) -> Dict[uuid.UUID, int]:
-    """
-    Items per list, in one query however many lists there are. A list with no
-    items is missing from the result.
-    """
-    if not wishlist_ids:
-        return {}
-    rows = db.query(WishListItem.wishlist_id, func.count(WishListItem.id)).filter(
-        WishListItem.wishlist_id.in_(wishlist_ids)
-    ).group_by(WishListItem.wishlist_id).all()
-    return {wishlist_id: count for wishlist_id, count in rows}
 
 def build_wishlist_response(db_wishlist: Wishlist, item_count: int) -> dict:
     """Helper to build a wishlist response dict with item count"""
@@ -132,7 +121,7 @@ def get_wishlists(
         Wishlist.user_id == current_user["user_id"]
     ).offset(skip).limit(limit).all()
 
-    counts = count_items(db, [wishlist.id for wishlist in wishlists])
+    counts = item_counts(db, (wishlist.id for wishlist in wishlists))
     return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/{wishlist_id}', response_model=WishlistResponse)
@@ -161,6 +150,7 @@ def update_wishlist(
     wishlist_id: uuid.UUID,
     title: Optional[str] = Form(None, max_length=limits.TITLE),
     description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    remove_description: bool = Form(False),
     color: Optional[str] = Form(None, max_length=limits.SHORT),
     is_public: Optional[bool] = Form(None),
     image: Optional[str] = Form(None, max_length=limits.URL),
@@ -217,7 +207,10 @@ def update_wishlist(
     # Update scalar fields
     if title is not None:
         db_wishlist.title = title
-    if description is not None:
+    # FastAPI reads an empty form field as "not sent", so clearing needs its own flag
+    if remove_description:
+        db_wishlist.description = None
+    elif description is not None:
         db_wishlist.description = description
     if color is not None:
         db_wishlist.color = color
@@ -298,7 +291,7 @@ def get_user_wishlists(
         Wishlist.is_public == True
     ).offset(skip).limit(limit).all()
 
-    counts = count_items(db, [wishlist.id for wishlist in wishlists])
+    counts = item_counts(db, (wishlist.id for wishlist in wishlists))
     return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/public/{wishlist_id}', response_model=WishlistResponse)
@@ -344,10 +337,10 @@ def get_wishlist_thumbnail(
     ):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
 
-    url = db_wishlist.thumbnail_image
-    # The rest is S3's time, so hand the database connection back first
+    thumbnail_url = db_wishlist.thumbnail_image
+    # Hand the connection back before the download, as the item image route does
     db.close()
-    return serve_image(request, url, size, t)
+    return serve_image(request, thumbnail_url, size, t)
 
 
 

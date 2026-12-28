@@ -75,7 +75,21 @@ export interface WishlistItem {
    * honestly rather than as "$0 of $5,000".
    */
   contributions_hidden?: boolean
+  /** How the photo fills its square. 'contain' (the default) pads it; 'cover' fills edge to edge. */
+  image_fit?: ImageFit
 }
+
+/** GET /wishlist/{id}/view: what the item page draws, in one request. */
+export interface ItemView {
+  item: WishlistItem
+  wishlist_id: string
+  wishlist_title: string
+  wishlist_color?: string | null
+  owner_name?: string | null
+  is_owner: boolean
+}
+
+export type ImageFit = 'contain' | 'cover'
 
 /** One person's pledge toward a contribution item. */
 export interface ItemContribution {
@@ -199,6 +213,7 @@ export interface CreateItemData {
   is_purchased: boolean
   is_contribution?: boolean
   owner_seed_amount?: number | null
+  image_fit?: ImageFit
 }
 
 export interface UpdateItemData {
@@ -211,6 +226,7 @@ export interface UpdateItemData {
   is_purchased?: boolean
   is_contribution?: boolean
   owner_seed_amount?: number | null
+  image_fit?: ImageFit
 }
 
 // Scraped data from URL

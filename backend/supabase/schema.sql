@@ -52,6 +52,7 @@ CREATE TABLE public.wishlist_items (
   claimed_under_mode character varying CHECK (claimed_under_mode IS NULL OR claimed_under_mode IN ('blind', 'open')),
   is_contribution boolean NOT NULL DEFAULT false,
   owner_seed_amount double precision CHECK (owner_seed_amount IS NULL OR owner_seed_amount >= 0),
+  image_fit character varying(10) NOT NULL DEFAULT 'contain' CHECK (image_fit IN ('contain', 'cover')),
   CONSTRAINT wishlist_items_contribution_not_claimed_check CHECK (is_contribution = false OR (claimed_by_user_id IS NULL AND claimed_by_guest_session_id IS NULL AND claimed_by_name IS NULL)),
   CONSTRAINT wishlist_items_pkey PRIMARY KEY (id),
   CONSTRAINT wishlist_items_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),

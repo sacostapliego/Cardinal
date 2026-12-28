@@ -36,6 +36,7 @@ covers.
 | `design/v3.0.0/` | The v3 release: desktop home page layout, Up Next rules, due-date badges |
 | `design/guest/` | Guest sessions — how people claim items without an account |
 | `design/wishlist/` | Visibility modes — whether a list's owner can see who claimed what |
+| `design/backend/` | Database connections, image loading, and what's still slow before the item-page arrows |
 
 ## Database
 

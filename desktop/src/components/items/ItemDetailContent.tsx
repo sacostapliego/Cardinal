@@ -1,14 +1,15 @@
 'use client'
 
-import { Box, VStack, Heading, Text, Image, IconButton, HStack, Button, Stack, Portal } from '@chakra-ui/react'
+import { Box, VStack, Heading, Text, IconButton, HStack, Button, Stack, Portal } from '@chakra-ui/react'
 import { LuArrowLeft, LuEllipsisVertical, LuCopy, LuExternalLink } from 'react-icons/lu'
 import { COLORS } from '../../styles/common'
 import { toaster } from '../ui/toaster'
 import getLightColor from '../common/getLightColor'
+import { ItemImage } from '../common/ItemImage'
 import { ItemClaimingSection } from './ItemClaimingSection'
 import { ItemContributionBar, ItemContributionList } from './ItemContributionSection'
 import { ItemMenu, type MenuOption } from './ItemMenu'
-import type { ItemContribution, WishlistItem } from '../../types/types'
+import type { ImageFit, ItemContribution, WishlistItem } from '../../types/types'
 import { MOBILE_NAV_HEIGHT } from '../layout/MobileNav'
 
 export interface ItemDetailContentItem {
@@ -18,6 +19,7 @@ export interface ItemDetailContentItem {
   price?: number | null
   url?: string | null
   image?: string | null
+  image_fit?: ImageFit
   /** Contribution items show a funding panel instead of a claim button. */
   is_contribution?: boolean
   owner_seed_amount?: number | null
@@ -185,7 +187,7 @@ export function ItemDetailContent({
             borderRadius="lg"
             overflow="hidden"
           >
-            <Image src={imageSrc} alt={item.name} w="100%" h="100%" objectFit="contain" p={compact ? 2 : 4} />
+            <ItemImage src={imageSrc} alt={item.name} fit={item.image_fit} p={compact ? 2 : 4} upscale />
           </Box>
         )}
 

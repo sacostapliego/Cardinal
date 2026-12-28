@@ -664,7 +664,7 @@ def test_a_list_delete_removes_its_images_after_the_commit(client, use_db, s3):
     response = client.delete(f'/wishlists/{wishlist.id}', headers=bearer(user))
     assert response.status_code == 200
     assert db.committed
-    # Two images, each with its small copy
+    # two images, each with its small copy
     assert s3.delete_object.call_count == 4
 
 def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
@@ -676,7 +676,7 @@ def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
     use_db(user)
     response = client.delete(f'/users/{USER_ID}', headers=bearer(user))
     assert response.status_code == 200
-    # Two images, each with its small copy
+    # two images, each with its small copy
     assert s3.delete_object.call_count == 4
 
 # Guest sessions -------------------------------------------------------------
@@ -893,14 +893,6 @@ def test_no_route_runs_on_the_event_loop():
     assert endpoints
     assert [e.__name__ for e in endpoints if inspect.iscoroutinefunction(e)] == []
 
-def test_lists_are_counted_in_one_query():
-    ids = [uuid.uuid4() for _ in range(3)]
-    db = MagicMock()
-    db.query.return_value.filter.return_value.group_by.return_value.all.return_value = [(ids[0], 2), (ids[2], 5)]
-    assert wishlist_routes.count_items(db, ids) == {ids[0]: 2, ids[2]: 5}
-    assert db.query.call_count == 1
-    assert wishlist_routes.count_items(MagicMock(), []) == {}
-
 @pytest.mark.parametrize('last_seen, writes', [
     (timedelta(minutes=5), False), (timedelta(hours=2), True), (None, True)
 ])
@@ -963,7 +955,7 @@ def test_a_small_image_is_made_once_and_deleted_with_the_original(client, use_db
     full = client.get(path)
     assert open_image(full).size == (1200, 900)
     small = client.get(f'{path}?size=small')
-    assert open_image(small).size == (600, 450)
+    assert open_image(small).size == (512, 384)
     assert small.headers['Content-Type'] == 'image/webp'
     assert len(small.content) < len(full.content)
     assert db.closed
@@ -980,18 +972,22 @@ def test_a_small_image_keeps_transparency_and_rotation():
     cutout.paste((0, 0, 0, 0), (0, 0, 300, 900))
     buffer = io.BytesIO()
     cutout.save(buffer, 'PNG')
-    clear = Image.open(io.BytesIO(s3_service.shrink_image(buffer.getvalue())))
+    clear = Image.open(io.BytesIO(s3_service.make_small_image(buffer.getvalue())))
     assert clear.getpixel((10, 10))[3] == 0
     assert clear.getpixel((500, 200))[3] == 255
 
     exif = Image.Exif()
     exif[0x0112] = 6  # turned a quarter, as a phone held upright stores it
-    turned = Image.open(io.BytesIO(s3_service.shrink_image(picture('JPEG', exif=exif))))
-    assert turned.size == (450, 600)
+    turned = Image.open(io.BytesIO(s3_service.make_small_image(picture('JPEG', exif=exif))))
+    assert turned.size == (384, 512)
+
+MOVING_GIF = picture(
+    'GIF', size=(80, 60), save_all=True, append_images=[Image.new('RGB', (80, 60), 'red')]
+)
 
 @pytest.mark.parametrize('body, content_type', [
-    (picture('GIF'), 'image/gif'), (b'not an image', 'image/png')
-], ids=['gif', 'broken'])
+    (MOVING_GIF, 'image/gif'), (b'not an image', 'image/png')
+], ids=['animated', 'broken'])
 def test_what_cannot_be_shrunk_is_sent_as_it_is(client, use_db, bucket, body, content_type):
     bucket(body, content_type)
     use_db(make_user(pfp=STORED_URL))

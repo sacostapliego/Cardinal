@@ -8,7 +8,7 @@ from models.wishlist import Wishlist
 from models.saved_wishlist import SavedWishlist, SavedWishlistCreate
 from models import limits
 from middleware.auth import get_current_user
-from routes.wishlists import count_items
+from services.item_counts import item_counts
 
 from pydantic import BaseModel
 from typing import List
@@ -257,10 +257,12 @@ def get_friends_wishlists(
         Wishlist.is_public == True
     ).all()
     
-    counts = count_items(db, [wishlist.id for wishlist, _ in wishlists])
+    counts = item_counts(db, (wishlist.id for wishlist, _ in wishlists))
 
     result = []
     for wishlist, user in wishlists:
+        item_count = counts.get(wishlist.id, 0)
+
         result.append(FriendWishlistResponse(
             id=str(wishlist.id),
             title=wishlist.title,

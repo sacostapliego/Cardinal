@@ -13,15 +13,23 @@ const withQuery = (url: string, token?: string | null, size?: ImageSize) => {
   return text ? `${url}?${text}` : url
 }
 
-/** 'small' is up to 600px, for grids, rows and avatars. Leave it out for the full picture. */
+/** 'small' is up to 512px, for grids, rows and avatars. Leave it out for the full picture. */
 type ImageSize = 'small'
 
-export const itemImageUrl = (item: {
+type ItemWithImage = {
   id?: string
   image?: string | null
   image_token?: string | null
-}, size?: ImageSize): string =>
+}
+
+const itemPhotoUrl = (item: ItemWithImage, size?: ImageSize): string =>
   item.id && item.image ? withQuery(`${API_URL}wishlist/${item.id}/image`, item.image_token, size) : ''
+
+/** The full photo, for the item page and the edit form. */
+export const itemImageUrl = (item: ItemWithImage): string => itemPhotoUrl(item)
+
+/** A small copy, for rows, grids and cards. */
+export const itemSmallImageUrl = (item: ItemWithImage): string => itemPhotoUrl(item, 'small')
 
 export const wishlistThumbnailUrl = (wishlist: {
   id?: string

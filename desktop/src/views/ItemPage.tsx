@@ -29,14 +29,12 @@ function ItemPage({ wishlistId, itemId }: ItemPageProps) {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
 
-  const { isLoggedIn } = useAuth()
+  const { isLoggedIn, user } = useAuth()
   const back = useBackNavigation(`/wishlist/${wishlistId}`)
-  const isPublicView = !isLoggedIn
-
   const { item, wishlistColor, wishlistInfo, isLoading, error, isOwner, refetchItemData: refetchData } = useItemDetail(
     itemId,
     wishlistId,
-    isPublicView
+    user?.id
   )
 
   useEffect(() => {

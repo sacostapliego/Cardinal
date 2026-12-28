@@ -183,11 +183,11 @@ def get_user_profile_image(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.pfp:
         raise HTTPException(status_code=404, detail="Profile image not found")
-    
-    url = user.pfp
-    # The rest is S3's time, so hand the database connection back first
+
+    pfp_url = user.pfp
+    # Hand the connection back before the download, as the item image route does
     db.close()
-    return serve_image(request, url, size)
+    return serve_image(request, pfp_url, size)
 
 # Get public user details   
 @router.get("/public/{user_id}", response_model=PublicUserResponse)

@@ -3,12 +3,14 @@ import { guestHeaders } from "./guestSession";
 import type { 
   Wishlist, 
   WishlistItem, 
+  ItemView,
   CreateItemData, 
   UpdateItemData,
   ScrapedItemData,
   CreateWishlistData,
   UpdateWishlistData,
-  ItemContribution
+  ItemContribution,
+  ImageFit
 } from '../types/types'
 
 export interface ClaimedItemResponse {
@@ -18,6 +20,7 @@ export interface ClaimedItemResponse {
   price?: number | null;
   image?: string;
   image_token?: string | null;
+  image_fit?: ImageFit;
   owner_id: string;
   owner_name: string;
   wishlist_id?: string;
@@ -140,6 +143,12 @@ export const wishlistAPI = {
     return response.data;
   },
   
+  /** Copy the caller's own items onto another of their lists. Claims and pledges stay behind. */
+  copyItems: async (itemIds: string[], wishlistId: string): Promise<WishlistItem[]> => {
+    const response = await api.post('/wishlist/copy', { item_ids: itemIds, wishlist_id: wishlistId });
+    return response.data;
+  },
+
   deleteItem: async (id: string): Promise<void> => {
     const response = await api.delete(`/wishlist/${id}`);
     return response.data;
@@ -191,7 +200,9 @@ export const wishlistAPI = {
   updateWishlist: async (id: string, wishlist: UpdateWishlistData): Promise<Wishlist> => {
     const formData = new FormData();
     if (wishlist.title !== undefined) formData.append('title', wishlist.title);
-    if (wishlist.description !== undefined) formData.append('description', wishlist.description);
+    // An empty field reaches the API as "not sent", so clearing uses a flag (as due_date does)
+    if (wishlist.description === '' || wishlist.description === null) formData.append('remove_description', 'true');
+    else if (wishlist.description !== undefined) formData.append('description', wishlist.description);
     if (wishlist.is_public !== undefined) formData.append('is_public', wishlist.is_public ? 'true' : 'false');
     if (wishlist.color !== undefined) formData.append('color', wishlist.color);
     if (wishlist.image !== undefined) formData.append('image', wishlist.image as string);
@@ -249,6 +260,19 @@ export const wishlistAPI = {
     }
   },
   
+  /**
+   * Everything the item page draws, in one request: the item, its list's title
+   * and colour, the owner's name and whether the viewer owns it. Works signed in
+   * or as a guest; the guest header lets a guest see their own claim.
+   */
+  getItemView: async (itemId: string, wishlistId: string): Promise<ItemView> => {
+    const response = await api.get(`/wishlist/${itemId}/view`, {
+      params: { wishlist_id: wishlistId },
+      headers: guestHeaders(wishlistId),
+    });
+    return response.data;
+  },
+
   getWisihlistItem: async (itemId: string): Promise<WishlistItem> => {
     try {
       const response = await api.get(`/wishlist/${itemId}`);

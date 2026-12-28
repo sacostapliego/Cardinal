@@ -1,9 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { readCachedItem, writeCachedItem } from '../utils/itemCache'
 import { wishlistAPI } from '../services/wishlist'
-import { friendsAPI } from '../services/friends'
-import { userAPI } from '../services/user'
 import { COLORS } from '../styles/common'
-import type { WishlistItem, Wishlist, ApiError } from '../types/types'
+import type { WishlistItem, ApiError } from '../types/types'
 
 interface WishlistInfo {
   name: string
@@ -13,7 +12,8 @@ interface WishlistInfo {
 export const useItemDetail = (
   itemId: string | undefined,
   wishlistId: string | undefined,
-  isPublicView: boolean = false
+  /** The signed-in user's id, so a cached copy is only ever shown to whoever fetched it. */
+  viewerId?: string | null
 ) => {
   const [item, setItem] = useState<WishlistItem | null>(null)
   const [wishlistColor, setWishlistColor] = useState<string>('')
@@ -21,6 +21,8 @@ export const useItemDetail = (
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isOwner, setIsOwner] = useState(false)
+  /** The id of the item currently on screen, so a refetch can keep it there. */
+  const shownItemId = useRef<string | null>(null)
 
   const fetchData = useCallback(async () => {
     if (!itemId || !wishlistId) {
@@ -32,161 +34,62 @@ export const useItemDetail = (
       return
     }
 
-    setIsLoading(true)
     setError(null)
-    setItem(null)
-    setWishlistColor('')
-    setWishlistInfo(null)
 
+    // Draw straight away from what the list page (or an earlier visit) already
+    // fetched, then refresh below without blanking the page. A refetch of the
+    // item already on screen - after a claim, say - keeps it there too.
+    const cached = readCachedItem(viewerId, wishlistId, itemId)
+    if (cached) {
+      setItem(cached.item)
+      setWishlistColor(cached.wishlistColor)
+      setWishlistInfo(cached.wishlistInfo)
+      setIsOwner(cached.isOwner)
+      setIsLoading(false)
+    } else if (shownItemId.current !== itemId) {
+      setIsLoading(true)
+      setItem(null)
+      setWishlistColor('')
+      setWishlistInfo(null)
+    }
+
+    // One request, signed in or not: the server works out whether this viewer
+    // owns the list and answers with the item and the little the page shows of
+    // its list. See design/backend/improving-performance.md.
     try {
-      if (isPublicView) {
-        const publicWishlist = await wishlistAPI.getPublicWishlist(wishlistId)
-
-        if (!publicWishlist) {
-          setError('Wishlist not found or is not public.')
-          setIsLoading(false)
-          return
-        }
-
-        setWishlistColor(publicWishlist.color ?? COLORS.cardGray)
-
-        // Extract owner name, fallback to fetching public profile
-        let ownerName = publicWishlist.owner_name ?? publicWishlist.owner_username ?? ''
-        const ownerId = publicWishlist.user_id ?? publicWishlist.owner_id
-
-        if (!ownerName && ownerId) {
-          try {
-            const ownerProfile = await userAPI.getPublicUserDetails(ownerId)
-            ownerName = ownerProfile.name ?? ownerProfile.username ?? 'Unknown'
-          } catch (profileError) {
-            console.error('Failed to fetch owner profile:', profileError)
-            ownerName = 'Unknown'
-          }
-        }
-
-        setWishlistInfo({
-          name: publicWishlist.title ?? publicWishlist.wishlist_name ?? 'Wishlist',
-          ownerName: ownerName || 'Unknown'
-        })
-
-        const publicItems = await wishlistAPI.getPublicWishlistItems(wishlistId)
-        const foundItem = publicItems.find((i: WishlistItem) => i.id === itemId)
-
-        if (foundItem) {
-          setItem(foundItem)
-          setIsOwner(false)
-        } else {
-          setError('Item not found in this public wishlist.')
-        }
-      } else {
-        const myWishlists = await wishlistAPI.getWishlists()
-        const isMyWishlist = myWishlists.some((w: Wishlist) => w.id === wishlistId)
-
-        if (isMyWishlist) {
-          setIsOwner(true)
-
-          const [fetchedItem, fetchedWishlist] = await Promise.all([
-            wishlistAPI.getWisihlistItem(itemId),
-            wishlistAPI.getWishlist(wishlistId)
-          ])
-
-          if (fetchedItem) {
-            setItem(fetchedItem)
-          } else {
-            setError('Item not found.')
-          }
-
-          setWishlistColor(fetchedWishlist?.color ?? COLORS.cardGray)
-          setWishlistInfo(null)
-        } else {
-          setIsOwner(false)
-
-          let color = COLORS.cardGray
-          let wishlistName = 'Wishlist'
-          let ownerName = 'Unknown'
-
-          const friendsWishlists = await friendsAPI.getFriendsWishlists()
-          const friendWishlist = friendsWishlists.find((w) => w.id === wishlistId)
-
-          if (friendWishlist) {
-            color = friendWishlist.color ?? COLORS.cardGray
-            wishlistName = friendWishlist.title ?? 'Wishlist'
-            ownerName = friendWishlist.owner_name ?? 'Unknown'
-          }
-
-          try {
-            const publicWishlist = await wishlistAPI.getPublicWishlist(wishlistId)
-            if (publicWishlist?.color) {
-              color = publicWishlist.color
-            }
-            if (publicWishlist?.title || publicWishlist?.wishlist_name) {
-              wishlistName = publicWishlist.title || publicWishlist.wishlist_name || 'Wishlist'
-            }
-            
-            // Extract owner name from public wishlist, or fetch profile
-            let extractedOwnerName = publicWishlist.owner_name ?? publicWishlist.owner_username ?? ''
-            const extractedOwnerId = publicWishlist.user_id ?? publicWishlist.owner_id
-
-            if (!extractedOwnerName && extractedOwnerId) {
-              try {
-                const ownerProfile = await userAPI.getPublicUserDetails(extractedOwnerId)
-                extractedOwnerName = ownerProfile.name ?? ownerProfile.username ?? 'Unknown'
-              } catch (profileError) {
-                console.error('Failed to fetch owner profile:', profileError)
-                extractedOwnerName = 'Unknown'
-              }
-            }
-
-            if (extractedOwnerName) {
-              ownerName = extractedOwnerName
-            }
-
-            const publicItems = await wishlistAPI.getPublicWishlistItems(wishlistId)
-            const foundItem = publicItems.find((i: WishlistItem) => i.id === itemId)
-
-            setWishlistColor(color)
-            setWishlistInfo({ name: wishlistName, ownerName })
-
-            if (foundItem) {
-              setItem(foundItem)
-            } else {
-              setError('Item not found in this wishlist.')
-            }
-          } catch (publicError) {
-            console.error('Error fetching public wishlist items:', publicError)
-            const error = publicError as ApiError
-            if (error?.response?.status === 403) {
-              setError('Access denied. This wishlist is private.')
-            } else if (error?.response?.status === 404) {
-              setError('Wishlist not found.')
-            } else {
-              setError('Failed to load item details.')
-            }
-          }
-        }
-      }
+      const view = await wishlistAPI.getItemView(itemId, wishlistId)
+      setItem(view.item)
+      setIsOwner(view.is_owner)
+      setWishlistColor(view.wishlist_color ?? COLORS.cardGray)
+      // The owner's own page does not label the list or its owner
+      setWishlistInfo(
+        view.is_owner ? null : { name: view.wishlist_title || 'Wishlist', ownerName: view.owner_name || 'Unknown' }
+      )
     } catch (err) {
       console.error('Failed to fetch item details:', err)
       const error = err as unknown as ApiError
-      let specificError = 'Failed to load item details.'
-
-      if (error?.response?.status === 401 || error?.response?.status === 403) {
-        specificError = 'Access denied. You may need to be logged in or the content is private.'
-      } else if (error?.response?.data?.detail) {
-        specificError = typeof error.response.data.detail === 'string'
-          ? error.response.data.detail
+      // A private list answers exactly like a missing item, so a stranger cannot
+      // tell the two apart; the message covers both.
+      setError(
+        error?.response?.status === 404
+          ? 'This item was not found, or its list is private.'
           : 'Failed to load item details.'
-      }
-
-      setError(specificError)
+      )
     } finally {
       setIsLoading(false)
     }
-  }, [itemId, wishlistId, isPublicView])
+  }, [itemId, wishlistId, viewerId])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  // Remember what was fetched, for the next visit and for a quiet refetch
+  useEffect(() => {
+    shownItemId.current = item?.id ?? null
+    if (!item || isLoading || !wishlistId || !wishlistColor) return
+    writeCachedItem(viewerId, wishlistId, { item, wishlistColor, wishlistInfo, isOwner })
+  }, [item, isLoading, wishlistId, wishlistColor, wishlistInfo, isOwner, viewerId])
 
   return { 
     item, 
