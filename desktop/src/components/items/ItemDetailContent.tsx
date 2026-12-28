@@ -5,6 +5,7 @@ import { LuArrowLeft, LuEllipsisVertical, LuCopy, LuExternalLink } from 'react-i
 import { COLORS } from '../../styles/common'
 import { toaster } from '../ui/toaster'
 import getLightColor from '../common/getLightColor'
+import { itemLinkHref } from '../../utils/itemLink'
 import { ItemImage } from '../common/ItemImage'
 import { ItemClaimingSection } from './ItemClaimingSection'
 import { ItemContributionBar, ItemContributionList } from './ItemContributionSection'
@@ -130,12 +131,6 @@ export function ItemDetailContent({
     }
   }
 
-  const handleOpenUrl = () => {
-    if (item?.url) {
-      window.open(item.url, '_blank', 'noopener,noreferrer')
-    }
-  }
-
   return (
     <Box
       h="100%"
@@ -219,25 +214,28 @@ export function ItemDetailContent({
           {item.url && !readOnly && (
             <Box bg={COLORS.cardGray} borderRadius="lg" p={compact ? 3 : { base: 1.5, md: 4 }} maxW={'50rem'}>
               <HStack gap={3}>
+                {/* A real link, not window.open, which popup blockers can silently stop */}
                 <Button
+                  asChild
                   variant="ghost"
-                  onClick={handleOpenUrl}
                   flex="1"
                   justifyContent="flex-start"
                   color={COLORS.text.primary}
                   _hover={{ bg: COLORS.cardDarkLight }}
                   px={3}
                 >
-                  <HStack gap={2} w="100%" minW={0}>
-                    <Box flexShrink={0} display="flex">
-                      <LuExternalLink />
-                    </Box>
-                    {/* Scraped urls run to hundreds of characters; unclamped
-                        they turned this row into a six-line block on a phone. */}
-                    <Text fontSize="sm" lineBreak="anywhere" overflow="hidden" lineClamp={2} textAlign="left">
-                      {item.url}
-                    </Text>
-                  </HStack>
+                  <a href={itemLinkHref(item.url)} target="_blank" rel="noopener noreferrer">
+                    <HStack gap={2} w="100%" minW={0}>
+                      <Box flexShrink={0} display="flex">
+                        <LuExternalLink />
+                      </Box>
+                      {/* Scraped urls run to hundreds of characters; unclamped
+                          they turned this row into a six-line block on a phone. */}
+                      <Text fontSize="sm" lineBreak="anywhere" overflow="hidden" lineClamp={2} textAlign="left">
+                        {item.url}
+                      </Text>
+                    </HStack>
+                  </a>
                 </Button>
                 <IconButton
                   aria-label="Copy URL"
@@ -256,22 +254,24 @@ export function ItemDetailContent({
             allowReadOnlyUrlOpen ? (
               <Box bg={COLORS.cardGray} borderRadius="lg" p={compact ? 3 : 4} maxW={'50rem'}>
                 <Button
+                  asChild
                   variant="ghost"
-                  onClick={handleOpenUrl}
                   justifyContent="flex-start"
                   w="full"
                   color={COLORS.text.primary}
                   _hover={{ bg: COLORS.cardDarkLight }}
                   px={3}
                 >
-                  <HStack gap={2} w="100%" minW={0}>
-                    <Box flexShrink={0} display="flex">
-                      <LuExternalLink />
-                    </Box>
-                    <Text fontSize={compact ? 'xs' : 'sm'} lineBreak="anywhere" overflow="hidden" lineClamp={2} textAlign="left">
-                      {item.url}
-                    </Text>
-                  </HStack>
+                  <a href={itemLinkHref(item.url)} target="_blank" rel="noopener noreferrer">
+                    <HStack gap={2} w="100%" minW={0}>
+                      <Box flexShrink={0} display="flex">
+                        <LuExternalLink />
+                      </Box>
+                      <Text fontSize={compact ? 'xs' : 'sm'} lineBreak="anywhere" overflow="hidden" lineClamp={2} textAlign="left">
+                        {item.url}
+                      </Text>
+                    </HStack>
+                  </a>
                 </Button>
               </Box>
             ) : (
