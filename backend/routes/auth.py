@@ -8,7 +8,7 @@ import bcrypt
 import jwt
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from models.base import get_db
 from models.user import User, UserCreate, UserResponse, UserLogin
@@ -67,9 +67,9 @@ def create_access_token(data: dict, expires_delta: timedelta = None):
         to_encode['sub'] = str(to_encode['sub'])
         
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+        expire = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
         
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm="HS256")

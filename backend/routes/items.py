@@ -39,10 +39,15 @@ router = APIRouter(prefix='/wishlist', tags=['wishlist'])
 def scrape_item_from_url(
     scrape_request: ScrapeRequest,
     current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
     _: None = Depends(rate_limit('scrape', limit=10, window_seconds=60))
 ):
+    # Checking the login was the last use of the database. Give the connection
+    # back now rather than holding one of a few while a shop's page loads.
+    db.close()
+
     # A plain def, so FastAPI runs it on a worker thread: the scraper's request
-    # and its pause would otherwise hold up every other request.
+    # would otherwise hold up every other request.
     scraped_data = scrape_url(str(scrape_request.url))
     if "error" in scraped_data:
         raise HTTPException(status_code=400, detail=scraped_data["error"])
@@ -174,7 +179,7 @@ async def create_wishlist_item(
     # item
     name: str = Form(...),
     description: Optional[str] = Form(None),
-    price: Optional[float] = Form(None),
+    price: Optional[float] = Form(None, allow_inf_nan=False),
     url: Optional[str] = Form(None),
     is_purchased: bool = Form(False),
     priority: int = Form(0),
@@ -183,7 +188,7 @@ async def create_wishlist_item(
     # contribution mode. `price` doubles as the goal, so an item with no price
     # shows a running total instead of a progress bar.
     is_contribution: bool = Form(False),
-    owner_seed_amount: Optional[float] = Form(None),
+    owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
     # current_user/database session
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -238,8 +243,8 @@ async def create_wishlist_item(
 ''' Get all items '''
 @router.get('/', response_model=List[WishListItemResponse])
 def read_wishlist_items(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -322,14 +327,14 @@ async def update_wishlist_item(
     item_id: uuid.UUID,
     name: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
-    price: Optional[float] = Form(None),
+    price: Optional[float] = Form(None, allow_inf_nan=False),
     url: Optional[str] = Form(None),
     is_purchased: Optional[bool] = Form(None),
     priority: Optional[int] = Form(None),
     wishlist_id: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     is_contribution: Optional[bool] = Form(None),
-    owner_seed_amount: Optional[float] = Form(None),
+    owner_seed_amount: Optional[float] = Form(None, allow_inf_nan=False),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -427,8 +432,8 @@ def delete_wishlist_item(
 @router.get('/user/{user_id}', response_model=List[WishListItemResponse])
 def read_user_wishlist(
     user_id: uuid.UUID,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: Optional[dict] = Depends(get_current_user_optional),
     guest_token: Optional[str] = Depends(get_guest_token),
     db: Session = Depends(get_db)

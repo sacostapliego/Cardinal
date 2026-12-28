@@ -110,8 +110,8 @@ async def create_wishlist(
 
 @router.get('/', response_model=List[WishlistResponse])
 def get_wishlists(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -282,8 +282,8 @@ def delete_wishlist(
 @router.get('/user/{user_id}', response_model=List[WishlistResponse])
 def get_user_wishlists(
     user_id: uuid.UUID,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     db: Session = Depends(get_db)
 ):
     """Get public wishlists for a specific user (for friends view)"""

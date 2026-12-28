@@ -1,42 +1,42 @@
+# Exact versions, so a deploy never picks up a new release by itself. To upgrade,
+# change a number here, run the tests, then deploy.
+
 # Web
-fastapi
-uvicorn
-fastapi[standard]
+uvicorn==0.53.0
+fastapi[standard]==0.141.1
 
 # Database
-sqlalchemy
+sqlalchemy==2.0.54
 # Both PostgreSQL drivers, because the DATABASE_URL scheme picks which one
 # SQLAlchemy loads and that differs by environment: a bare `postgresql://`
 # resolves to psycopg2, while `postgresql+psycopg://` resolves to psycopg 3.
 # Render's URL uses the latter, and shipping only psycopg2 meant the container
 # died on import - leaving the previous image serving, so deploys appeared to
 # succeed while the API stayed on old code.
-psycopg2-binary
-psycopg[binary]
-alembic
+psycopg2-binary==2.9.13
+psycopg[binary]==3.3.11
+alembic==1.20.0
 
 # Auth
-supabase
-python-jose[cryptography]
-passlib[bcrypt]
-python-multipart
+supabase==2.31.0
+PyJWT==2.14.0
+bcrypt==5.0.0
+python-multipart==0.0.32
 
 # Utils
-pydantic
-pydantic[email]
-python-dotenv
-requests
-boto3
+pydantic[email]==2.13.5
+python-dotenv==1.2.3
+requests==2.34.2
+boto3==1.43.98
 
 # web scraping
-beautifulsoup4
-requests
+beautifulsoup4==4.15.0
 
 # Database utilities
-sqlalchemy-utils
+sqlalchemy-utils==0.42.1
 
 # Image processing
-pillow
+pillow==12.3.0
 
 # Testing
-pytest
+pytest==9.1.1

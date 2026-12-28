@@ -1,32 +1,22 @@
 # TODO
 
-Fix the two lint warnings in `desktop/` (they don't fail the build, but a
-future plugin version could promote them to errors the way
-`react-hooks/set-state-in-effect` just was):
-
-- [ ] `src/components/layout/SideBar.tsx:93` — unused `eslint-disable` directive
-- [ ] `src/components/profile/ProfileImageCropper.tsx:144` — raw `<img>` instead of `next/image`
-
 Fix soon, from the backend security review:
 
-- [ ] `routes/auth.py:76` — register still says "Email already registered"; hiding it needs email verification (send a link instead of answering)
-- [ ] `routes/users.py:85` — the new email is still not verified; needs an email provider
-- [ ] `src/services/api.ts:14` (desktop) — no global 401 handling, so an open tab fails quietly once the 90-day token expires
+- [ ] `routes/auth.py:96` — register still says "Email already registered"; hiding it needs email verification (send a link instead of answering)
+- [ ] `routes/users.py:74` — the new email is still not verified; needs an email provider
 - [ ] `src/views/SettingsPage.tsx:211` (desktop) — Reset Password is a stub, and changing a password is the only way to revoke a stolen 90-day token
 - [ ] `src/utils/storage.ts:23` (desktop) — Safari can clear localStorage and script-set cookies after 7 days, so iPhone users may sign in more often than 90 days
 
-Low priority:
+Sending email, once there is a domain (needed for the email and password items above):
 
-- [ ] `requirements.txt:2` — versions are unpinned, so a deploy can pull a breaking release
-- [ ] `requirements.txt:20` — remove unused `python-jose` and `passlib`, and declare `PyJWT` and `bcrypt` directly
-- [ ] `Dockerfile:1` — container runs as root
-- [ ] `Dockerfile:10` — add a `.dockerignore`, a local build copies `.env` into the image
-- [ ] `routes/relationships.py:125` — compares a UUID to a string, so a user can friend themselves
-- [ ] `models/item_contribution.py:75` — pledge amount accepts infinity
-- [ ] `services/scraper.py:93` — the address check and the fetch resolve DNS separately, so a rebinding domain could still reach a private address; pin the checked IP if this matters
-- [ ] `routes/items.py:222` — `limit` has no maximum (same at `routes/items.py:422`, `routes/wishlists.py:110` and `routes/wishlists.py:269`)
-- [ ] `main.py:32` — localhost origins are still allowed in production
-- [ ] `routes/auth.py:47` — `datetime.utcnow()` is deprecated
+- [ ] Buy the domain on Vercel, where the site already is. The site can stay on `vercel.app`; the domain can be used for email only
+- [ ] SES console, same region as the S3 bucket: create an identity for the domain with Easy DKIM on. It lists three CNAME records
+- [ ] Vercel > Domains > the domain > DNS records: add those three CNAMEs. Leave the domain itself off the end of each name, Vercel adds it. Add a TXT record named `_dmarc` with the value `v=DMARC1; p=none;`
+- [ ] Wait for SES to show the domain as verified, then request production access. Until AWS approves it, SES only sends to addresses verified by hand
+- [ ] IAM: allow `ses:SendEmail` for the AWS user the API already uses, limited to this domain
+- [ ] Render: add a `SES_FROM_EMAIL` variable, such as `noreply@<domain>`
+- [ ] Code: send through the SES API with `boto3`, not SMTP, because free Render services block the SMTP ports. Then build password reset first, then verifying a new email, then the register change
+- [ ] Optional, to move the site to the domain too: add it to the Vercel project, then update `allow_origins` in `main.py`, `PUBLIC_FRONTEND_URL` on Render, `NEXT_PUBLIC_APP_URL` on Vercel, and the hardcoded `cardinalwishlist.vercel.app` in `routes/wishlists.py`
 
 Link scraper:
 

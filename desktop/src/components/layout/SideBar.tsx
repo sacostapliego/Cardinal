@@ -90,7 +90,8 @@ export default function Sidebar({ isExpanded, isCollapsed, isHidden }: SidebarPr
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // State is only set after the requests come back, never during the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadWishlists()
   }, [])
 

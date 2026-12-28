@@ -122,7 +122,7 @@ def send_friend_request(
         raise HTTPException(status_code=404, detail="User not found")
     
     # Check if they're trying to add themselves
-    if friend_id == user_id:
+    if str(friend_id) == str(user_id):
         raise HTTPException(status_code=400, detail="Cannot add yourself as friend")
     
     # Check if relationship already exists

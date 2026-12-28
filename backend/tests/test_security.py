@@ -670,9 +670,9 @@ def test_only_amazon_links_are_rewritten():
 
 @pytest.mark.parametrize('address', ['127.0.0.1', '10.0.0.5', '169.254.169.254', '::1'])
 def test_the_scraper_will_not_fetch_a_private_address(monkeypatch, address):
-    from services import scraper
+    from services import page_fetch, scraper
     monkeypatch.setattr(
-        scraper.socket, 'getaddrinfo',
+        page_fetch.socket, 'getaddrinfo',
         lambda *args, **kwargs: [(None, None, None, None, (address, 0))]
     )
     assert scraper.scrape_url('http://internal.example/') == {'error': 'That link cannot be fetched'}
@@ -775,3 +775,46 @@ def test_contribution_mode_cannot_be_switched_whatever_the_item_state(
     assert response.status_code == 400
     assert response.json()['detail'].startswith('Contributions are chosen when an item is added')
     assert not db.committed
+
+# --- small input checks ---
+
+def test_you_cannot_friend_yourself(client, use_db):
+    user = make_user()
+    use_db(user)
+    response = client.post('/friends/request', json={'friendId': str(user.id)}, headers=bearer(user))
+    assert response.status_code == 400
+    assert 'yourself' in response.json()['detail']
+
+@pytest.mark.parametrize('amount', ['1e999', 'Infinity', 'NaN'])
+@pytest.mark.parametrize('method, path', [('post', 'contributions'), ('put', 'contributions/mine')])
+def test_a_pledge_must_be_a_real_number(client, use_db, method, path, amount):
+    use_db(make_user())
+    response = getattr(client, method)(
+        f'/wishlist/{uuid.uuid4()}/{path}',
+        content='{"amount": %s}' % amount,
+        headers={**bearer(), 'Content-Type': 'application/json'}
+    )
+    assert response.status_code == 422
+
+def test_a_refused_request_does_not_repeat_what_was_sent(client, use_db):
+    use_db(None)
+    response = client.post('/auth/login', json={'email': 'not-an-email', 'password': 'hunter2hunter2'})
+    assert response.status_code == 422
+    assert response.json()['detail'][0]['loc'] == ['body', 'email']
+    response = client.post('/auth/login', json={'password': 'hunter2hunter2'})
+    assert response.status_code == 422
+    assert 'hunter2' not in response.text
+
+@pytest.mark.parametrize('field', ['price', 'owner_seed_amount'])
+def test_an_item_amount_must_be_a_real_number(client, use_db, field):
+    use_db(make_user())
+    response = client.post('/wishlist/', data={'name': 'Car', field: 'inf'}, headers=bearer())
+    assert response.status_code == 422
+
+@pytest.mark.parametrize('path', [
+    '/wishlist/', '/wishlists/', f'/wishlist/user/{USER_ID}', f'/wishlists/user/{USER_ID}'
+])
+@pytest.mark.parametrize('query', ['limit=101', 'limit=0', 'limit=-1', 'skip=-1'])
+def test_page_size_is_bounded(client, use_db, path, query):
+    use_db(make_user())
+    assert client.get(f'{path}?{query}', headers=bearer()).status_code == 422
