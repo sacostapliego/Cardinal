@@ -15,10 +15,8 @@ sqlalchemy==2.0.54
 # succeed while the API stayed on old code.
 psycopg2-binary==2.9.13
 psycopg[binary]==3.3.11
-alembic==1.20.0
 
 # Auth
-supabase==2.31.0
 PyJWT==2.14.0
 bcrypt==5.0.0
 python-multipart==0.0.32
@@ -31,9 +29,6 @@ boto3==1.43.98
 
 # web scraping
 beautifulsoup4==4.15.0
-
-# Database utilities
-sqlalchemy-utils==0.42.1
 
 # Image processing
 pillow==12.3.0

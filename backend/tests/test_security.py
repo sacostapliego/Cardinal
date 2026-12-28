@@ -8,6 +8,7 @@ rows, so the one query rule that matters here is asserted on the SQL itself.
 """
 
 import base64
+import inspect
 import io
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from PIL import Image
 
 from main import app
 from middleware.auth import JWT_SECRET, session_stamp
+from models import limits
 from models.base import get_db
 from models.item import WishListItem
 from routes import auth as auth_routes
@@ -71,6 +73,7 @@ class StubDb:
         self.query_chain.filter.return_value = self.query_chain
         self.query_chain.options.return_value = self.query_chain
         self.query_chain.order_by.return_value = self.query_chain
+        self.query_chain.group_by.return_value = self.query_chain
         self.query_chain.offset.return_value = self.query_chain
         self.query_chain.limit.return_value = self.query_chain
         self.query_chain.first.return_value = first_result
@@ -839,7 +842,8 @@ def test_a_refused_request_does_not_repeat_what_was_sent(client, use_db):
     use_db(None)
     response = client.post('/auth/login', json={'email': 'not-an-email', 'password': 'hunter2hunter2'})
     assert response.status_code == 422
-    assert response.json()['detail'][0]['loc'] == ['body', 'email']
+    assert response.json()['errors'][0]['loc'] == ['body', 'email']
+    assert response.json()['detail'].startswith('Email')
     response = client.post('/auth/login', json={'password': 'hunter2hunter2'})
     assert response.status_code == 422
     assert 'hunter2' not in response.text
@@ -857,3 +861,50 @@ def test_an_item_amount_must_be_a_real_number(client, use_db, field):
 def test_page_size_is_bounded(client, use_db, path, query):
     use_db(make_user())
     assert client.get(f'{path}?{query}', headers=bearer()).status_code == 422
+
+@pytest.mark.parametrize('method, path, field, limit', [
+    ('post', '/wishlist/', 'name', limits.ITEM_NAME),
+    ('put', f'/wishlist/{USER_ID}', 'description', limits.DESCRIPTION),
+    ('post', '/wishlists/', 'title', limits.TITLE),
+    ('put', f'/wishlists/{USER_ID}', 'description', limits.DESCRIPTION),
+    ('post', '/auth/register', 'username', limits.USERNAME),
+    ('put', f'/users/{USER_ID}', 'hat_size', limits.SIZE),
+])
+def test_text_has_a_maximum_length(client, use_db, method, path, field, limit):
+    use_db(make_user())
+    form = {'name': 'a', 'title': 'a', 'username': 'a', 'email': 'a@example.com', 'password': PASSWORD}
+    response = getattr(client, method)(path, data={**form, field: 'x' * (limit + 1)}, headers=bearer())
+    assert response.status_code == 422
+    # A sentence, because the site shows it as is
+    name = field.replace('_', ' ').capitalize()
+    assert response.json()['detail'] == f'{name} should have at most {limit} characters'
+
+# --- speed ---
+
+def test_no_route_runs_on_the_event_loop():
+    """They all wait on the database or S3, and there every other request waits too."""
+    from routes import contributions, guest_sessions, relationships, users
+    modules = [auth_routes, item_routes, wishlist_routes, contributions, guest_sessions, relationships, users]
+    endpoints = [route.endpoint for module in modules for route in module.router.routes]
+    assert endpoints
+    assert [e.__name__ for e in endpoints if inspect.iscoroutinefunction(e)] == []
+
+def test_lists_are_counted_in_one_query():
+    ids = [uuid.uuid4() for _ in range(3)]
+    db = MagicMock()
+    db.query.return_value.filter.return_value.group_by.return_value.all.return_value = [(ids[0], 2), (ids[2], 5)]
+    assert wishlist_routes.count_items(db, ids) == {ids[0]: 2, ids[2]: 5}
+    assert db.query.call_count == 1
+    assert wishlist_routes.count_items(MagicMock(), []) == {}
+
+@pytest.mark.parametrize('last_seen, writes', [
+    (timedelta(minutes=5), False), (timedelta(hours=2), True), (None, True)
+])
+def test_a_guest_visit_is_only_saved_once_an_hour(use_db, last_seen, writes):
+    from services.guest_session import resolve_guest_session
+    now = datetime.now(timezone.utc)
+    session = SimpleNamespace(wishlist_id=USER_ID, last_seen_at=now - last_seen if last_seen else None)
+    db = use_db(session)
+    assert resolve_guest_session(db, 'token', USER_ID) is session
+    assert db.committed is writes
+    assert now - session.last_seen_at < timedelta(hours=1)

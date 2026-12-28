@@ -3,6 +3,7 @@ import { LuX } from 'react-icons/lu'
 import { useState, useEffect, useRef } from 'react'
 import { WishlistForm } from './WishlistForm'
 import type { WishlistFormRef } from './WishlistForm'
+import { apiMessage } from '../../utils/apiError'
 import { COLORS } from '../../styles/common'
 import wishlistAPI from '../../services/wishlist'
 import { toaster } from '../ui/toaster'
@@ -96,7 +97,7 @@ export function EditWishlistModal({ isOpen, onClose, wishlistId, onSuccess }: Ed
       console.error('Error updating wishlist:', error)
       toaster.create({
         title: 'Error',
-        description: 'Failed to update wishlist',
+        description: apiMessage(error, 'Failed to update wishlist'),
         type: 'error'
       })
     } finally {

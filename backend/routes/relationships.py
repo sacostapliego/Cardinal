@@ -6,7 +6,9 @@ from models.user_relationship import UserRelationship, RelationshipStatus
 from models.user import User
 from models.wishlist import Wishlist
 from models.saved_wishlist import SavedWishlist, SavedWishlistCreate
+from models import limits
 from middleware.auth import get_current_user
+from routes.wishlists import count_items
 
 from pydantic import BaseModel
 from typing import List
@@ -58,7 +60,7 @@ class FriendInfo(BaseModel):
 
 @router.get("/search-many", response_model=List[UserSearchResponse])
 def search_users_many(
-    query: str = Query(..., min_length=1, description="Query for username or name"),
+    query: str = Query(..., min_length=1, max_length=limits.SEARCH, description="Query for username or name"),
     limit: int = Query(20, ge=1, le=50),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -255,19 +257,16 @@ def get_friends_wishlists(
         Wishlist.is_public == True
     ).all()
     
+    counts = count_items(db, [wishlist.id for wishlist, _ in wishlists])
+
     result = []
     for wishlist, user in wishlists:
-        from models.item import WishListItem
-        item_count = db.query(WishListItem).filter(
-            WishListItem.wishlist_id == wishlist.id
-        ).count()
-        
         result.append(FriendWishlistResponse(
             id=str(wishlist.id),
             title=wishlist.title,
             description=wishlist.description,
             color=wishlist.color,
-            item_count=item_count,
+            item_count=counts.get(wishlist.id, 0),
             owner_id=str(user.id),
             owner_name=user.name or user.username,
             owner_username=user.username,

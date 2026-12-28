@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Form, Query, Response, Up
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from sqlalchemy.orm import joinedload, selectinload
-from fastapi.concurrency import run_in_threadpool
 from typing import List, Optional
 from urllib.parse import urlsplit
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 
+from models import limits
 from models.wishlist import Wishlist
 from models.base import get_db
 from models.item import WishListItem, WishListItemCreate, WishListItemUpdate, WishListItemResponse, ScrapeRequest
@@ -54,7 +54,7 @@ def scrape_item_from_url(
     return scraped_data
 
 @router.post('/process-image/remove-background', tags=['image-processing'])
-async def process_image_remove_background(
+def process_image_remove_background(
     image: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
     _: None = Depends(rate_limit('remove-background', limit=10, window_seconds=60))
@@ -63,11 +63,9 @@ async def process_image_remove_background(
     Receives an image, removes the white background, and returns the new image as a base64 string.
     """
     try:
-        image_data, _format = await read_image_upload(image)
+        image_data, _format = read_image_upload(image)
 
-        # Use the existing helper to process the image. CPU-bound, so it runs off
-        # the event loop or every other request would wait for it.
-        processed_image_data = await run_in_threadpool(_remove_white_background, image_data)
+        processed_image_data = _remove_white_background(image_data)
 
         # Encode the result as a base64 data URL to send back to the client
         base64_encoded_image = base64.b64encode(processed_image_data).decode('utf-8')
@@ -175,12 +173,12 @@ def _validate_contribution_fields(
             )
 
 @router.post('/', response_model=WishListItemResponse)
-async def create_wishlist_item(
+def create_wishlist_item(
     # item
-    name: str = Form(...),
-    description: Optional[str] = Form(None),
+    name: str = Form(..., max_length=limits.ITEM_NAME),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
     price: Optional[float] = Form(None, allow_inf_nan=False),
-    url: Optional[str] = Form(None),
+    url: Optional[str] = Form(None, max_length=limits.URL),
     is_purchased: bool = Form(False),
     priority: int = Form(0),
     wishlist_id: Optional[str] = Form(None),
@@ -203,7 +201,7 @@ async def create_wishlist_item(
         # handle image upload if provided
         image_url = None
         if image:
-            image_url = await upload_file_to_s3(image, folder="wishlist_images")
+            image_url = upload_file_to_s3(image, folder="wishlist_images")
 
         # create item
         item_data = {
@@ -323,12 +321,12 @@ def read_wishlist_item(
 
 ''' Update an item '''
 @router.put('/{item_id}', response_model=WishListItemResponse)
-async def update_wishlist_item(
+def update_wishlist_item(
     item_id: uuid.UUID,
-    name: Optional[str] = Form(None),
-    description: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.ITEM_NAME),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
     price: Optional[float] = Form(None, allow_inf_nan=False),
-    url: Optional[str] = Form(None),
+    url: Optional[str] = Form(None, max_length=limits.URL),
     is_purchased: Optional[bool] = Form(None),
     priority: Optional[int] = Form(None),
     wishlist_id: Optional[str] = Form(None),
@@ -393,7 +391,7 @@ async def update_wishlist_item(
     # goes only after the commit, so a failed commit keeps it too.
     replaced_image = None
     if image:
-        new_image_url = await upload_file_to_s3(image)
+        new_image_url = upload_file_to_s3(image)
         replaced_image = db_item.image
         db_item.image = new_image_url
 

@@ -37,13 +37,13 @@ IMAGE_FORMATS = {
 # 'image/jpg' is not a real type, but older uploads stored whatever the client sent.
 SERVABLE_CONTENT_TYPES = {content_type for _, content_type in IMAGE_FORMATS.values()} | {'image/jpg'}
 
-async def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
+def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
     """
     Return the upload's bytes and its real Pillow format. The filename and content
     type both come from the client, so neither is trusted; the format is read from
     the bytes themselves.
     """
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
 
     if not content:
         raise HTTPException(status_code=400, detail='Image file is empty')
@@ -64,11 +64,12 @@ async def read_image_upload(file: UploadFile) -> Tuple[bytes, str]:
 
     return content, image_format
 
-async def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
+def upload_file_to_s3(file: UploadFile, folder: str = '') -> str:
     """
-    Upload an image to S3 and return the URL
+    Upload an image to S3 and return the URL. Waits on the network, so only call it
+    from a plain `def` route: in an `async def` one, every other request waits too.
     """
-    file_content, image_format = await read_image_upload(file)
+    file_content, image_format = read_image_upload(file)
     extension, content_type = IMAGE_FORMATS[image_format]
 
     # Create S3 path with optional folder

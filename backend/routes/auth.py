@@ -12,6 +12,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 
+from models import limits
 from models.base import get_db
 from models.user import User, UserCreate, UserResponse, UserLogin
 from middleware.auth import session_stamp
@@ -99,11 +100,11 @@ def create_access_token(data: dict, expires_delta: timedelta = None):
 """ Routes """
 
 @router.post('/register', response_model=Dict[str, Any])
-async def signup(
+def signup(
     email: str = Form(...),
-    username: str = Form(...),
+    username: str = Form(..., max_length=limits.USERNAME),
     password: str = Form(...),
-    name: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.PERSON_NAME),
     profile_picture: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit('register', limit=10, window_seconds=60 * 60))
@@ -126,18 +127,7 @@ async def signup(
     pfp_url = None
     if profile_picture:
         try:
-            print(f"Received profile_picture: filename={profile_picture.filename}, content_type={profile_picture.content_type}")
-            
-            # Make sure the file has content before uploading
-            file_content = await profile_picture.read()
-            if file_content:
-                # Reset file cursor after reading
-                await profile_picture.seek(0)
-                pfp_url = await upload_file_to_s3(profile_picture, folder="profile_pictures")
-            else:
-                print("Warning: Empty file content detected")
-                raise HTTPException(status_code=400, detail="Profile picture file is empty")
-
+            pfp_url = upload_file_to_s3(profile_picture, folder="profile_pictures")
         except HTTPException:
             raise
         except Exception as e:

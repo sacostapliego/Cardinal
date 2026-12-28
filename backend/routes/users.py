@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 import uuid
 
+from models import limits
 from models.base import get_db
 from models.user import PublicUserResponse, User, UserResponse
 from middleware.auth import get_current_user
@@ -30,20 +31,20 @@ def get_current_user_profile(
 
 # Update an existing user
 @router.put('/{user_id}', response_model=UserResponse)
-async def update_user(
+def update_user(
     user_id: uuid.UUID,
     email: Optional[str] = Form(None),
-    username: Optional[str] = Form(None),
+    username: Optional[str] = Form(None, max_length=limits.USERNAME),
     password: Optional[str] = Form(None),
     current_password: Optional[str] = Form(None),
-    name: Optional[str] = Form(None),
-    hat_size: Optional[str] = Form(None),
-    shirt_size: Optional[str] = Form(None),
-    pants_size: Optional[str] = Form(None),
-    shoe_size: Optional[str] = Form(None),
-    ring_size: Optional[str] = Form(None),
-    dress_size: Optional[str] = Form(None),
-    jacket_size: Optional[str] = Form(None),
+    name: Optional[str] = Form(None, max_length=limits.PERSON_NAME),
+    hat_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    shirt_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    pants_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    shoe_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    ring_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    dress_size: Optional[str] = Form(None, max_length=limits.SIZE),
+    jacket_size: Optional[str] = Form(None, max_length=limits.SIZE),
     profile_picture: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -92,7 +93,7 @@ async def update_user(
     if profile_picture:
         # Upload new image first, so a rejected upload keeps the old one
         try:
-            pfp_url = await upload_file_to_s3(profile_picture, folder="profile_pictures")
+            pfp_url = upload_file_to_s3(profile_picture, folder="profile_pictures")
         except HTTPException:
             raise
         except Exception as e:
@@ -174,7 +175,7 @@ def delete_user(
 
 # Get user profile image
 @router.get('/{user_id}/profile-image', response_class=Response)
-async def get_user_profile_image(
+def get_user_profile_image(
     user_id: uuid.UUID,
     db: Session = Depends(get_db)
 ):

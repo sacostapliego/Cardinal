@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import List, Optional
+from typing import Dict, List, Optional
 import uuid
 
+from models import limits
 from models.base import get_db
 from models.wishlist import Wishlist, WishlistCreate, WishlistUpdate, WishlistResponse
 from models.item import WishListItem
@@ -39,6 +40,18 @@ def validate_visibility_mode(mode: Optional[str]) -> Optional[str]:
         )
     return mode
 
+def count_items(db: Session, wishlist_ids: List[uuid.UUID]) -> Dict[uuid.UUID, int]:
+    """
+    Items per list, in one query however many lists there are. A list with no
+    items is missing from the result.
+    """
+    if not wishlist_ids:
+        return {}
+    rows = db.query(WishListItem.wishlist_id, func.count(WishListItem.id)).filter(
+        WishListItem.wishlist_id.in_(wishlist_ids)
+    ).group_by(WishListItem.wishlist_id).all()
+    return {wishlist_id: count for wishlist_id, count in rows}
+
 def build_wishlist_response(db_wishlist: Wishlist, item_count: int) -> dict:
     """Helper to build a wishlist response dict with item count"""
     response_data = {k: v for k, v in db_wishlist.__dict__.items() if not k.startswith('_')}
@@ -47,17 +60,17 @@ def build_wishlist_response(db_wishlist: Wishlist, item_count: int) -> dict:
     return response_data
 
 @router.post('/', response_model=WishlistResponse)
-async def create_wishlist(
-    title: str = Form(...),
-    description: Optional[str] = Form(None),
-    color: Optional[str] = Form(None),
+def create_wishlist(
+    title: str = Form(..., max_length=limits.TITLE),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    color: Optional[str] = Form(None, max_length=limits.SHORT),
     is_public: bool = Form(False),
-    image: Optional[str] = Form(None),
-    thumbnail_type: Optional[str] = Form('icon'),
-    thumbnail_icon: Optional[str] = Form(None),
+    image: Optional[str] = Form(None, max_length=limits.URL),
+    thumbnail_type: Optional[str] = Form('icon', max_length=limits.SHORT),
+    thumbnail_icon: Optional[str] = Form(None, max_length=limits.SHORT),
     thumbnail_image: Optional[UploadFile] = File(None),
     use_item_colors: bool = Form(False),
-    default_view: str = Form('list'),
+    default_view: str = Form('list', max_length=limits.SHORT),
     due_date: Optional[str] = Form(None),  # Accept as string, parse below
     visibility_mode: str = Form('blind'),
     current_user: dict = Depends(get_current_user),
@@ -69,7 +82,7 @@ async def create_wishlist(
 
     if thumbnail_type == 'image' and thumbnail_image is not None:
         try:
-            thumbnail_image_url = await upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
+            thumbnail_image_url = upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
         except HTTPException:
             raise
         except Exception as e:
@@ -120,14 +133,8 @@ def get_wishlists(
         Wishlist.user_id == current_user["user_id"]
     ).offset(skip).limit(limit).all()
 
-    result = []
-    for wishlist in wishlists:
-        item_count = db.query(func.count(WishListItem.id)).filter(
-            WishListItem.wishlist_id == wishlist.id
-        ).scalar() or 0
-        result.append(build_wishlist_response(wishlist, item_count))
-
-    return result
+    counts = count_items(db, [wishlist.id for wishlist in wishlists])
+    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/{wishlist_id}', response_model=WishlistResponse)
 def get_wishlist(
@@ -151,19 +158,19 @@ def get_wishlist(
     return build_wishlist_response(db_wishlist, item_count)
 
 @router.put('/{wishlist_id}', response_model=WishlistResponse)
-async def update_wishlist(
+def update_wishlist(
     wishlist_id: uuid.UUID,
-    title: Optional[str] = Form(None),
-    description: Optional[str] = Form(None),
-    color: Optional[str] = Form(None),
+    title: Optional[str] = Form(None, max_length=limits.TITLE),
+    description: Optional[str] = Form(None, max_length=limits.DESCRIPTION),
+    color: Optional[str] = Form(None, max_length=limits.SHORT),
     is_public: Optional[bool] = Form(None),
-    image: Optional[str] = Form(None),
-    thumbnail_type: Optional[str] = Form(None),
-    thumbnail_icon: Optional[str] = Form(None),
+    image: Optional[str] = Form(None, max_length=limits.URL),
+    thumbnail_type: Optional[str] = Form(None, max_length=limits.SHORT),
+    thumbnail_icon: Optional[str] = Form(None, max_length=limits.SHORT),
     thumbnail_image: Optional[UploadFile] = File(None),
     remove_thumbnail_image: bool = Form(False),
     use_item_colors: Optional[bool] = Form(None),
-    default_view: Optional[str] = Form(None),
+    default_view: Optional[str] = Form(None, max_length=limits.SHORT),
     due_date: Optional[str] = Form(None),
     remove_due_date: bool = Form(False),
     visibility_mode: Optional[str] = Form(None),
@@ -187,7 +194,7 @@ async def update_wishlist(
     if thumbnail_image is not None:
         # Upload first, so a rejected file keeps the old thumbnail
         try:
-            thumbnail_image_url = await upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
+            thumbnail_image_url = upload_file_to_s3(thumbnail_image, folder="wishlist_thumbnails")
         except HTTPException:
             raise
         except Exception as e:
@@ -292,14 +299,8 @@ def get_user_wishlists(
         Wishlist.is_public == True
     ).offset(skip).limit(limit).all()
 
-    result = []
-    for wishlist in wishlists:
-        item_count = db.query(func.count(WishListItem.id)).filter(
-            WishListItem.wishlist_id == wishlist.id
-        ).scalar() or 0
-        result.append(build_wishlist_response(wishlist, item_count))
-
-    return result
+    counts = count_items(db, [wishlist.id for wishlist in wishlists])
+    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
 
 @router.get('/public/{wishlist_id}', response_model=WishlistResponse)
 def get_public_wishlist(

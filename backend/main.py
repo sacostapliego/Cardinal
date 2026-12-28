@@ -65,11 +65,22 @@ app.add_middleware(
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
     """
-    FastAPI's usual 422, minus the rejected value. JSON cannot hold infinity, so
-    repeating one back turned the 422 into a 500, and the value may be a password.
+    FastAPI's usual 422, with two changes. `detail` is one sentence, like every
+    other error here, because the site shows it to people; the full list is in
+    `errors`. And the rejected value is left out: JSON cannot hold infinity, so
+    repeating one back turned the 422 into a 500, and it may be a password.
     """
     errors = [{k: v for k, v in error.items() if k != 'input'} for error in exc.errors()]
-    return JSONResponse(status_code=422, content={'detail': jsonable_encoder(errors)})
+    return JSONResponse(
+        status_code=422,
+        content={'detail': _in_words(errors[0]), 'errors': jsonable_encoder(errors)}
+    )
+
+def _in_words(error: dict) -> str:
+    """'String should have at most 500 characters' -> 'Name should have at most ...'"""
+    field = str(error['loc'][-1]).replace('_', ' ').capitalize()
+    start, _, rest = error['msg'].partition(' ')
+    return f'{field} {rest}' if start in ('String', 'Input') else f"{field}: {error['msg']}"
 
 # routes
 app.include_router(items.router)
