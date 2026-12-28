@@ -581,7 +581,7 @@ def test_a_claim_does_not_move_the_edit_time(client, use_db, method):
     item = SimpleNamespace(
         id=uuid.uuid4(), user_id=uuid.uuid4(), wishlist_id=uuid.uuid4(), is_contribution=False,
         claimed_by_user_id=claimer.id if method == 'delete' else None,
-        claimed_by_guest_session_id=None, claimed_by_name=None, updated_at=None
+        claimed_by_guest_session_id=None, claimed_by_name=None
     )
     db = use_db(None)
     db.query_chain.first.side_effect = [claimer, item, SimpleNamespace(visibility_mode='blind')]
@@ -590,7 +590,46 @@ def test_a_claim_does_not_move_the_edit_time(client, use_db, method):
 
     assert response.status_code == 200
     # The column set to itself, which keeps the model's onupdate from firing
-    assert item.updated_at is WishListItem.updated_at
+    changes = db.query_chain.update.call_args.args[0]
+    assert changes['updated_at'] is WishListItem.updated_at
+
+def test_the_second_of_two_people_claiming_at_once_is_refused(client, use_db):
+    claimer = make_user()
+    # Free when it was read, taken by the time of the update
+    item = SimpleNamespace(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), wishlist_id=uuid.uuid4(), is_contribution=False,
+        claimed_by_user_id=None, claimed_by_guest_session_id=None, claimed_by_name=None
+    )
+    db = use_db(None)
+    db.query_chain.first.side_effect = [claimer, item, SimpleNamespace(visibility_mode='blind')]
+    db.query_chain.update.return_value = 0
+
+    response = client.post(f'/wishlist/{item.id}/claim', headers=bearer(claimer))
+    assert response.status_code == 400
+    assert response.json()['detail'] == 'Item is already claimed'
+
+@pytest.mark.parametrize('email', ['not-an-email', 'a@', '@example.com', ''])
+def test_sign_up_and_profile_refuse_a_bad_email(client, use_db, email):
+    user = make_user()
+    use_db(user)
+    form = {'email': email or ' ', 'username': 'new', 'password': PASSWORD}
+    response = client.post('/auth/register', data=form)
+    assert (response.status_code, response.json()['detail']) == (400, 'Enter a valid email address')
+
+    response = client.put(
+        f'/users/{user.id}', data={'email': email or ' ', 'current_password': PASSWORD}, headers=bearer(user)
+    )
+    assert (response.status_code, response.json()['detail']) == (400, 'Enter a valid email address')
+
+def test_emails_are_stored_one_way():
+    assert auth_routes.normalize_email(' Bob@GMAIL.com ') == 'bob@gmail.com'
+
+def test_the_same_email_in_capitals_is_not_a_change(client, use_db):
+    user = make_user()
+    use_db(user)
+    response = client.put(f'/users/{user.id}', data={'email': user.email.upper()}, headers=bearer(user))
+    assert response.status_code == 200
+    assert user.email == 'a@example.com'
 
 def test_replacing_an_image_changes_its_token():
     other = IMAGE_URL.replace('a.png', 'b.png')

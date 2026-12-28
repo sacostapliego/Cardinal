@@ -7,7 +7,9 @@ import uuid
 from models.base import get_db
 from models.user import PublicUserResponse, User, UserResponse
 from middleware.auth import get_current_user
-from routes.auth import get_password_hash, validate_new_password, verify_password
+from routes.auth import (
+    find_user_by_email, get_password_hash, normalize_email, validate_new_password, verify_password
+)
 
 from services.s3_service import upload_file_to_s3, delete_file_from_s3, image_response, s3_client
 
@@ -58,7 +60,7 @@ async def update_user(
     # A stolen token must not be enough to take the account over for good. Changing
     # the password also signs out every token, including the one sent here, and
     # the email is what a future password reset would go to.
-    email_changing = email is not None and email != db_user.email
+    email_changing = email is not None and email.strip().lower() != db_user.email.lower()
     if password is not None or email_changing:
         if current_password is None or not verify_password(current_password, db_user.password):
             raise HTTPException(status_code=403, detail="Current password is incorrect")
@@ -68,7 +70,8 @@ async def update_user(
     # Update other fields if provided. Checked before any upload, so a refused
     # change does not leave a new image behind in S3.
     if email_changing:
-        existing_email = db.query(User).filter(User.email == email).first()
+        email = normalize_email(email)
+        existing_email = find_user_by_email(db, email)
         if existing_email:
             raise HTTPException(status_code=400, detail="Email already registered")
         db_user.email = email

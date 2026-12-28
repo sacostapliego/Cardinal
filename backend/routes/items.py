@@ -543,13 +543,10 @@ def read_public_wishlist_items(
         viewer_guest_session_id=viewer_guest_session_id
     )
 
-def _keep_updated_at(item: WishListItem) -> None:
-    """
-    updated_at means 'the owner edited this'. The owner of a blind list can see
-    it, so a claim must not move it. Setting the column to itself is what stops
-    the model's onupdate; migration 007 does the same for the database trigger.
-    """
-    item.updated_at = WishListItem.updated_at
+# updated_at means 'the owner edited this'. The owner of a blind list can see it, so
+# a claim must not move it. Setting the column to itself is what stops the model's
+# onupdate; migration 007 does the same for the database trigger.
+KEEP_UPDATED_AT = {'updated_at': WishListItem.updated_at}
 
 """ Claim an item for purchase """
 @router.post('/{item_id}/claim')
@@ -593,10 +590,10 @@ def claim_item(
     if item.claimed_by_user_id or item.claimed_by_guest_session_id or item.claimed_by_name:
         raise HTTPException(status_code=400, detail="Item is already claimed")
 
+    claimer_user_id = None
+    claimer_guest_session_id = None
     if current_user:
-        item.claimed_by_user_id = uuid.UUID(current_user["user_id"])
-        item.claimed_by_guest_session_id = None
-        item.claimed_by_name = None
+        claimer_user_id = uuid.UUID(current_user["user_id"])
     else:
         guest_session = resolve_guest_session(db, guest_token, item.wishlist_id)
         if not guest_session:
@@ -604,18 +601,28 @@ def claim_item(
                 status_code=401,
                 detail="Sign in or start a guest session to claim this item"
             )
-        item.claimed_by_guest_session_id = guest_session.id
-        item.claimed_by_user_id = None
-        item.claimed_by_name = None
+        claimer_guest_session_id = guest_session.id
 
-    item.claimed_at = func.now()
-    # Pinned now, not read later: if the owner opens the list afterwards, this
-    # claim stays hidden from them. See design/wishlist/visibility-modes.md.
-    item.claimed_under_mode = wishlist.visibility_mode
-    _keep_updated_at(item)
-
+    # Taken only if it is still free at this moment. Two people can both get past
+    # the check above; the database lets one of them through here.
+    claimed = db.query(WishListItem).filter(
+        WishListItem.id == item_id,
+        WishListItem.claimed_by_user_id.is_(None),
+        WishListItem.claimed_by_guest_session_id.is_(None),
+        WishListItem.claimed_by_name.is_(None)
+    ).update({
+        'claimed_by_user_id': claimer_user_id,
+        'claimed_by_guest_session_id': claimer_guest_session_id,
+        'claimed_at': func.now(),
+        # Pinned now, not read later: if the owner opens the list afterwards, this
+        # claim stays hidden from them. See design/wishlist/visibility-modes.md.
+        'claimed_under_mode': wishlist.visibility_mode,
+        **KEEP_UPDATED_AT
+    }, synchronize_session=False)
     db.commit()
-    db.refresh(item)
+
+    if not claimed:
+        raise HTTPException(status_code=400, detail="Item is already claimed")
 
     return {"message": "Item claimed successfully"}
 
@@ -632,27 +639,31 @@ def unclaim_item(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    can_unclaim = False
+    my_claim = None
     if current_user and item.claimed_by_user_id:
-        can_unclaim = item.claimed_by_user_id == uuid.UUID(current_user["user_id"])
+        if item.claimed_by_user_id == uuid.UUID(current_user["user_id"]):
+            my_claim = WishListItem.claimed_by_user_id == item.claimed_by_user_id
     elif item.claimed_by_guest_session_id:
         guest_session = resolve_guest_session(db, guest_token, item.wishlist_id)
-        can_unclaim = bool(guest_session and guest_session.id == item.claimed_by_guest_session_id)
+        if guest_session and guest_session.id == item.claimed_by_guest_session_id:
+            my_claim = WishListItem.claimed_by_guest_session_id == guest_session.id
 
     # Legacy claims stored only a name, which proves nothing, so they are not
-    # releasable by a guest. The wishlist owner can still clear them.
-    if not can_unclaim:
+    # releasable by a guest.
+    if my_claim is None:
         raise HTTPException(status_code=403, detail="You cannot unclaim this item")
 
-    item.claimed_by_user_id = None
-    item.claimed_by_guest_session_id = None
-    item.claimed_by_name = None
-    item.claimed_at = None
-    item.claimed_under_mode = None
-    _keep_updated_at(item)
-
+    # Only while it is still this claim, so releasing twice in a row cannot wipe
+    # the claim of someone who took the item in between.
+    db.query(WishListItem).filter(WishListItem.id == item_id, my_claim).update({
+        'claimed_by_user_id': None,
+        'claimed_by_guest_session_id': None,
+        'claimed_by_name': None,
+        'claimed_at': None,
+        'claimed_under_mode': None,
+        **KEEP_UPDATED_AT
+    }, synchronize_session=False)
     db.commit()
-    db.refresh(item)
 
     return {"message": "Item unclaimed successfully"}
 

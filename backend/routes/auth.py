@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from datetime import timedelta
 from typing import Dict, Any, Optional
 from services.s3_service import delete_file_from_s3, upload_file_to_s3
 from services.rate_limit import limiter, rate_limit
+from email_validator import EmailNotValidError, validate_email
 import bcrypt
 import jwt
 import os
@@ -41,6 +43,25 @@ def validate_new_password(password: str) -> None:
         )
     if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
         raise HTTPException(status_code=400, detail="That password is too long")
+
+def normalize_email(email: str) -> str:
+    """
+    The one spelling an address is stored under. Capitals make no difference to
+    mail providers in practice, so they must not make a second account either.
+    """
+    try:
+        return validate_email(email.strip(), check_deliverability=False).normalized.lower()
+    except EmailNotValidError:
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+
+def find_user_by_email(db: Session, email: str) -> Optional[User]:
+    """
+    Ignores capitals, because accounts made before normalize_email kept theirs. If
+    two old accounts differ only in capitals, the exact spelling wins.
+    """
+    return db.query(User).filter(
+        func.lower(User.email) == email.lower()
+    ).order_by((User.email == email).desc()).first()
 
 def get_password_hash(password: str) -> str:
     """Hash a password for storage."""
@@ -89,9 +110,10 @@ async def signup(
 ):
     """Register a new user"""
     validate_new_password(password)
+    email = normalize_email(email)
 
     # Check if user exists
-    existing_user = db.query(User).filter(User.email == email).first()
+    existing_user = find_user_by_email(db, email)
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
     
@@ -171,7 +193,7 @@ def login(
     failure_key = f'login-failures:{form_data.email.lower()}'
     limiter.check(failure_key, LOGIN_FAILURE_LIMIT)
 
-    user = db.query(User).filter(User.email == form_data.email).first()
+    user = find_user_by_email(db, form_data.email)
     password_ok = verify_password(form_data.password, user.password if user else _DUMMY_HASH)
     if not user or not password_ok:
         limiter.record(failure_key, LOGIN_FAILURE_WINDOW_SECONDS)
