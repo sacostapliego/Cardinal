@@ -1,5 +1,4 @@
-import os
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 from typing import Optional
 import uuid
@@ -12,10 +11,9 @@ from routes.auth import (
     find_user_by_email, get_password_hash, normalize_email, validate_new_password, verify_password
 )
 
-from services.s3_service import upload_file_to_s3, delete_file_from_s3, image_response, s3_client
+from services.s3_service import ImageSize, upload_file_to_s3, delete_file_from_s3, serve_image
 
 router = APIRouter(prefix='/users', tags=['users'])
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 # CRUD Operations
 @router.get('/me', response_model=UserResponse)
@@ -176,7 +174,9 @@ def delete_user(
 # Get user profile image
 @router.get('/{user_id}/profile-image', response_class=Response)
 def get_user_profile_image(
+    request: Request,
     user_id: uuid.UUID,
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """Get a user's profile picture directly from S3"""
@@ -184,20 +184,10 @@ def get_user_profile_image(
     if not user or not user.pfp:
         raise HTTPException(status_code=404, detail="Profile image not found")
     
-    try:
-        # Extract the key from the URL
-        # Format: https://bucket-name.s3.amazonaws.com/profile_pictures/image-id.jpg
-        s3_key = user.pfp.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        
-        # Get the object from S3
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-
-        # Return the image with proper content type
-        return image_response(response)
-
-    except Exception as e:
-        print(f"Error retrieving profile image: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve profile image")
+    url = user.pfp
+    # The rest is S3's time, so hand the database connection back first
+    db.close()
+    return serve_image(request, url, size)
 
 # Get public user details   
 @router.get("/public/{user_id}", response_model=PublicUserResponse)

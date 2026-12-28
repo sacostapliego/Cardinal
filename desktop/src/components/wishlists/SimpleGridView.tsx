@@ -85,7 +85,7 @@ export function SimpleGridView({
     if (resolved != null && resolved !== '') {
       return resolved
     }
-    return itemImageUrl(item)
+    return itemImageUrl(item, 'small')
   }
 
   const handleItemClick = (item: WishlistItem) => {

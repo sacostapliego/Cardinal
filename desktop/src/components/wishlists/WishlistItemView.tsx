@@ -105,7 +105,7 @@ export function WishlistItemView({
   const resolveImageSrc = (item: WishlistItem) => {
     const resolved = resolveItemImageUrl?.(item)
     if (resolved != null && resolved !== '') return resolved
-    return itemImageUrl(item)
+    return itemImageUrl(item, 'small')
   }
 
   /*

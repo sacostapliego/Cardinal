@@ -66,7 +66,7 @@ function AllClaimedItemsPage() {
     }
   }
 
-  const getImageUrl = (item: ClaimedItem) => itemImageUrl(item)
+  const getImageUrl = (item: ClaimedItem) => itemImageUrl(item, 'small')
 
   const activeItems = items.filter(item => isWishlistActive(item.wishlist_due_date))
   const inactiveItems = items.filter(item => !isWishlistActive(item.wishlist_due_date))

@@ -42,7 +42,7 @@ export function resolveWishlistThumbnail(wishlist: {
     return { type: 'image', url: wishlist.demo_thumbnail_url }
   }
   if (wishlist.thumbnail_type === 'image' && wishlist.thumbnail_image && wishlist.id) {
-    return { type: 'image', url: wishlistThumbnailUrl(wishlist) }
+    return { type: 'image', url: wishlistThumbnailUrl(wishlist, 'small') }
   }
   const iconKey = wishlist.thumbnail_icon || wishlist.image || null
   return { type: 'icon', icon: getWishlistIcon(iconKey) }

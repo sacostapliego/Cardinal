@@ -98,7 +98,7 @@ export function ClaimedItemsSection({
     if (custom != null && custom !== '') {
       return custom
     }
-    return itemImageUrl(item)
+    return itemImageUrl(item, 'small')
   }
 
   /**

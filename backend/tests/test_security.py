@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import bcrypt
 import jwt
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -82,6 +83,10 @@ class StubDb:
         self.committed = False
         self.commit_error = None
         self.deleted = []
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def query(self, *args):
         return self.query_chain
@@ -117,9 +122,6 @@ def use_db():
 def s3(monkeypatch):
     mock = MagicMock()
     monkeypatch.setattr(s3_service, 's3_client', mock)
-    # The image routes import the client by name, so they hold their own reference
-    monkeypatch.setattr(item_routes, 's3_client', mock)
-    monkeypatch.setattr(wishlist_routes, 's3_client', mock)
     return mock
 
 @pytest.fixture(autouse=True)
@@ -576,7 +578,7 @@ def test_only_an_image_loaded_with_its_token_is_cached(client, use_db, s3):
     for params in ({}, {'t': 'wrong'}):
         response = client.get(f'/wishlist/{item.id}/image', params=params)
         assert response.status_code == 200
-        assert 'Cache-Control' not in response.headers
+        assert response.headers['Cache-Control'] == 'private, no-cache'
 
 @pytest.mark.parametrize('method', ['post', 'delete'])
 def test_a_claim_does_not_move_the_edit_time(client, use_db, method):
@@ -662,7 +664,8 @@ def test_a_list_delete_removes_its_images_after_the_commit(client, use_db, s3):
     response = client.delete(f'/wishlists/{wishlist.id}', headers=bearer(user))
     assert response.status_code == 200
     assert db.committed
-    assert s3.delete_object.call_count == 2
+    # Two images, each with its small copy
+    assert s3.delete_object.call_count == 4
 
 def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
     user = make_user(
@@ -673,7 +676,8 @@ def test_deleting_an_account_removes_its_item_images(client, use_db, s3):
     use_db(user)
     response = client.delete(f'/users/{USER_ID}', headers=bearer(user))
     assert response.status_code == 200
-    assert s3.delete_object.call_count == 2
+    # Two images, each with its small copy
+    assert s3.delete_object.call_count == 4
 
 # Guest sessions -------------------------------------------------------------
 
@@ -908,3 +912,111 @@ def test_a_guest_visit_is_only_saved_once_an_hour(use_db, last_seen, writes):
     assert resolve_guest_session(db, 'token', USER_ID) is session
     assert db.committed is writes
     assert now - session.last_seen_at < timedelta(hours=1)
+
+# --- image sizes and caching ---
+
+class FakeBucket:
+    """Just enough S3 to see what is stored and how often it is read."""
+
+    def __init__(self, **objects):
+        self.objects = dict(objects)
+        self.reads = 0
+
+    def get_object(self, Bucket, Key):
+        self.reads += 1
+        if Key not in self.objects:
+            raise ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
+        content_type, body = self.objects[Key]
+        return {'ContentType': content_type, 'Body': io.BytesIO(body)}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[Key] = (ContentType, Body)
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+
+def picture(image_format='PNG', size=(1200, 900), mode='RGB', **options) -> bytes:
+    buffer = io.BytesIO()
+    Image.radial_gradient('L').resize(size).convert(mode).save(buffer, image_format, **options)
+    return buffer.getvalue()
+
+@pytest.fixture
+def bucket(monkeypatch):
+    def install(body, content_type='image/png'):
+        fake = FakeBucket()
+        fake.objects[IMAGE_KEY] = (content_type, body)
+        monkeypatch.setattr(s3_service, 's3_client', fake)
+        return fake
+    return install
+
+IMAGE_KEY = 'wishlist_images/big.png'
+STORED_URL = f'https://test-bucket.s3.amazonaws.com/{IMAGE_KEY}'
+
+def open_image(response):
+    return Image.open(io.BytesIO(response.content))
+
+def test_a_small_image_is_made_once_and_deleted_with_the_original(client, use_db, bucket):
+    fake = bucket(picture())
+    db = use_db(make_user(pfp=STORED_URL))
+    path = f'/users/{USER_ID}/profile-image'
+
+    full = client.get(path)
+    assert open_image(full).size == (1200, 900)
+    small = client.get(f'{path}?size=small')
+    assert open_image(small).size == (600, 450)
+    assert small.headers['Content-Type'] == 'image/webp'
+    assert len(small.content) < len(full.content)
+    assert db.closed
+
+    fake.reads = 0
+    assert client.get(f'{path}?size=small').content == small.content
+    assert fake.reads == 1
+
+    s3_service.delete_file_from_s3(STORED_URL)
+    assert fake.objects == {}
+
+def test_a_small_image_keeps_transparency_and_rotation():
+    cutout = Image.open(io.BytesIO(picture(mode='RGBA')))
+    cutout.paste((0, 0, 0, 0), (0, 0, 300, 900))
+    buffer = io.BytesIO()
+    cutout.save(buffer, 'PNG')
+    clear = Image.open(io.BytesIO(s3_service.shrink_image(buffer.getvalue())))
+    assert clear.getpixel((10, 10))[3] == 0
+    assert clear.getpixel((500, 200))[3] == 255
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turned a quarter, as a phone held upright stores it
+    turned = Image.open(io.BytesIO(s3_service.shrink_image(picture('JPEG', exif=exif))))
+    assert turned.size == (450, 600)
+
+@pytest.mark.parametrize('body, content_type', [
+    (picture('GIF'), 'image/gif'), (b'not an image', 'image/png')
+], ids=['gif', 'broken'])
+def test_what_cannot_be_shrunk_is_sent_as_it_is(client, use_db, bucket, body, content_type):
+    bucket(body, content_type)
+    use_db(make_user(pfp=STORED_URL))
+    response = client.get(f'/users/{USER_ID}/profile-image?size=small')
+    assert (response.status_code, response.content) == (200, body)
+
+def test_an_unchanged_profile_picture_is_not_sent_again(client, use_db, bucket):
+    fake = bucket(picture())
+    path = f'/users/{USER_ID}/profile-image?size=small'
+    use_db(make_user(pfp=STORED_URL))
+    etag = client.get(path).headers['ETag']
+
+    fake.reads = 0
+    again = client.get(path, headers={'If-None-Match': etag})
+    assert (again.status_code, again.content, fake.reads) == (304, b'', 0)
+
+    # A new picture has a new stored URL, so the old copy is refused at once
+    fake.objects['new.png'] = ('image/png', picture(size=(800, 800)))
+    use_db(make_user(pfp='https://test-bucket.s3.amazonaws.com/new.png'))
+    assert client.get(path, headers={'If-None-Match': etag}).status_code == 200
+
+def test_a_private_image_is_checked_before_anything_else(client, use_db, bucket):
+    bucket(picture())
+    use_db(SimpleNamespace(id=USER_ID, image=STORED_URL, wishlist=SimpleNamespace(is_public=True)))
+    etag = client.get(f'/wishlist/{USER_ID}/image').headers['ETag']
+    use_db(SimpleNamespace(id=USER_ID, image=STORED_URL, wishlist=SimpleNamespace(is_public=False)))
+    response = client.get(f'/wishlist/{USER_ID}/image?size=small', headers={'If-None-Match': etag})
+    assert response.status_code == 404

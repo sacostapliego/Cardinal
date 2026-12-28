@@ -1,6 +1,6 @@
 from html import escape
 import os
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -16,9 +16,8 @@ from middleware.auth import get_current_user
 from models.user import User
 
 from services.s3_service import (
-    upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches, s3_client
+    ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches, serve_image
 )
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 
 router = APIRouter(prefix='/wishlists', tags=['wishlists'])
@@ -324,8 +323,10 @@ def get_public_wishlist(
 
 @router.get('/{wishlist_id}/thumbnail', response_class=Response)
 def get_wishlist_thumbnail(
+    request: Request,
     wishlist_id: uuid.UUID,
     t: Optional[str] = Query(None),
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """
@@ -343,19 +344,10 @@ def get_wishlist_thumbnail(
     ):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
 
-    try:
-        s3_key = db_wishlist.thumbnail_image.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-
-        s3_response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-
-        return image_response(
-            s3_response,
-            cacheable=image_token_matches(db_wishlist.thumbnail_image, t)
-        )
-
-    except Exception as e:
-        print(f"Error retrieving wishlist thumbnail: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve thumbnail")
+    url = db_wishlist.thumbnail_image
+    # The rest is S3's time, so hand the database connection back first
+    db.close()
+    return serve_image(request, url, size, t)
 
 
 

@@ -1,8 +1,7 @@
-import os
 import uuid
 import io
 import base64
-from fastapi import APIRouter, Depends, HTTPException, Form, Query, Response, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Form, Query, Request, Response, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from sqlalchemy.orm import joinedload, selectinload
@@ -20,12 +19,10 @@ from services.guest_session import get_guest_token, resolve_guest_session
 from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
-    upload_file_to_s3, delete_file_from_s3, image_response, image_token, image_token_matches,
-    read_image_upload, s3_client
+    ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches,
+    read_image_upload, serve_image
 )
 from services.scraper import scrape_url
-
-BUCKET_NAME = os.getenv('AWS_BUCKET_NAME')
 
 # Longest side the background remover works on. The flood fill is the slow part
 # and its cost grows with area, so this is what keeps a request bounded. Matches
@@ -464,8 +461,10 @@ def read_user_wishlist(
 """Get an item's image directly from S3"""
 @router.get('/{item_id}/image', response_class=Response)
 def get_item_image(
+    request: Request,
     item_id: uuid.UUID,
     t: Optional[str] = Query(None),
+    size: Optional[ImageSize] = Query(None),
     db: Session = Depends(get_db)
 ):
     """
@@ -485,20 +484,10 @@ def get_item_image(
         # The same answer as a missing item, so a probe learns nothing
         raise HTTPException(status_code=404, detail="Item image not found")
     
-    try:
-        # Extract the key from the URL
-        # Format: https://bucket-name.s3.amazonaws.com/wishlist_images/image-id.jpg
-        s3_key = item.image.split(f"https://{BUCKET_NAME}.s3.amazonaws.com/")[1]
-        
-        # Get the object from S3
-        response = s3_client.get_object(Bucket=BUCKET_NAME, Key=s3_key)
-
-        # Return the image with proper content type
-        return image_response(response, cacheable=image_token_matches(item.image, t))
-
-    except Exception as e:
-        print(f"Error retrieving item image: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve item image")
+    url = item.image
+    # The rest is S3's time, so hand the database connection back first
+    db.close()
+    return serve_image(request, url, size, t)
         
 """ Get items from a public wishlist without authentication """
 @router.get('/public/{wishlist_id}', response_model=List[WishListItemResponse])
