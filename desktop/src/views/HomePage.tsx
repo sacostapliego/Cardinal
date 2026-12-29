@@ -6,6 +6,7 @@ import { WishlistCarousel } from '../components/home/WishlistCarousel'
 import { UpNextHero, type UpNextList } from '../components/home/UpNextHero'
 import { UpcomingCalendar, type Occasion } from '../components/home/UpcomingCalendar'
 import { HomeHeader, type HomeNotification } from '../components/home/HomeHeader'
+import { MobileHome } from '../components/home/MobileHome'
 import { HomeSkeleton } from '../components/home/HomeSkeleton'
 import { useEffect, useMemo, useState } from 'react'
 import { wishlistAPI, type ClaimedItemResponse } from '../services/wishlist'
@@ -36,6 +37,7 @@ interface Wishlist {
   thumbnail_type?: 'icon' | 'image'
   thumbnail_icon?: string | null
   thumbnail_image?: string | null
+  thumbnail_token?: string | null
   due_date?: string | null
   itemCount?: number
 }
@@ -316,6 +318,11 @@ function HomePage() {
     return <HomeSkeleton />
   }
 
+  const pastOnlyMessage =
+    myWishlists.length > 0
+      ? `No upcoming lists — ${myWishlists.length === 1 ? 'your list has' : `all ${myWishlists.length} of your lists have`} a date that's passed.`
+      : undefined
+
   const displayName = user?.name || user?.username || 'there'
   const profileImage = user?.id ? profileImageUrl(user.id) : null
 
@@ -339,7 +346,18 @@ function HomePage() {
         onNavigate={(href) => router.push(href)}
       />
 
-      <VStack align="stretch">
+      <MobileHome
+        upNext={upNext}
+        ownListTitles={ownListsOnUpNextDate}
+        claimedSoon={visibleClaimedItems}
+        claimedTotal={claimedItems.length}
+        ownLists={currentWishlists}
+        ownListsMessage={pastOnlyMessage ?? 'No lists yet. Tap + to make your first one.'}
+        friendsLists={activeFriendsWishlists}
+        onNavigate={(href) => router.push(href)}
+      />
+
+      <VStack display={{ base: 'none', md: 'flex' }} align="stretch">
         {/* Up Next — the nearest date, grouped so a shared date (Christmas) shows everyone */}
         {upNext && (
           <UpNextHero
@@ -404,11 +422,7 @@ function HomePage() {
           <EmptySectionHeader
             title="Your Lists"
             onShowAll={() => router.push('/wishlists/mine')}
-            message={
-              myWishlists.length > 0
-                ? `No upcoming lists — ${myWishlists.length === 1 ? 'your list has' : `all ${myWishlists.length} of your lists have`} a date that's passed.`
-                : undefined
-            }
+            message={pastOnlyMessage}
           />
         )}
 

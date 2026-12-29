@@ -113,7 +113,7 @@ export function WishlistCarousel({
                 display="flex"
                 alignItems="center"
                 justifyContent="center"
-                bg={thumbnail.type === 'image' ? 'transparent' : wishlist.color || COLORS.cardGray}
+                bg={wishlist.color || COLORS.cardGray}
               >
                 {thumbnail.type === 'image' ? (
                   <Image src={thumbnail.url} alt={wishlist.name} w="100%" h="100%" objectFit="cover" draggable={false} />

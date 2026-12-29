@@ -7,6 +7,7 @@ Design notes for the 3.0.0 release. Markdown and images only; no code.
 | Doc | What it covers |
 |---|---|
 | [homepage.md](homepage.md) | Desktop home page: section order, Up Next rules, badges, loading states |
+| [mobile-restyle.md](mobile-restyle.md) | Phone layout of Home, Lists, Friends and Profile, and the dark mode fix |
 
 ## Release scope
 

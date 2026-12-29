@@ -1,15 +1,15 @@
 'use client'
 
-import { Box, HStack, VStack, Heading, Text, SimpleGrid, Image, Button } from '@chakra-ui/react'
+import { Box, HStack, VStack, Heading, Text, SimpleGrid, Image } from '@chakra-ui/react'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { wishlistAPI } from '../services/wishlist'
 import { friendsAPI } from '../services/friends'
 import { resolveWishlistThumbnail } from '../utils/wishlistIcons'
-import { isWishlistActive } from '../utils/wishlistUtils'
+import { isWishlistCurrent } from '../utils/wishlistUtils'
 import { COLORS } from '../styles/common'
 import { BackButton } from '../components/common/BackButton'
-import { useBackNavigation } from '../hooks/useBackNavigation'
+import { MobileListsPage } from '../components/wishlists/MobileListsPage'
 import type { Wishlist as WishlistType, FriendWishlist as FriendWishlistType } from '../types/types'
 
 interface Wishlist {
@@ -20,6 +20,8 @@ interface Wishlist {
   thumbnail_type?: 'icon' | 'image'
   thumbnail_icon?: string | null
   thumbnail_image?: string | null
+  thumbnail_token?: string | null
+  itemCount?: number
   ownerName?: string
   due_date?: string | null
 }
@@ -38,7 +40,7 @@ function WishlistGrid({ wishlists, type, onNavigate }: WishlistGridProps) {
   if (wishlists.length === 0) return null
 
   return (
-    <SimpleGrid columns={{ base: 2, md: 3, lg: 4, xl: 5 }} gap={{ base: 0, md: 6 }}>
+    <SimpleGrid columns={{ md: 3, lg: 4, xl: 5 }} gap={6}>
       {wishlists.map((wishlist) => {
         const thumbnail = resolveWishlistThumbnail(wishlist)
         return (
@@ -65,15 +67,15 @@ function WishlistGrid({ wishlists, type, onNavigate }: WishlistGridProps) {
                 {thumbnail.type === 'image' ? (
                   <Image src={thumbnail.url} alt={wishlist.name} w="100%" h="100%" objectFit="cover" />
                 ) : (
-                  <Box as={thumbnail.icon} boxSize={{ base: "5rem", md: "7rem", lg: "9rem", xl: "11rem" }} color="white" />
+                  <Box as={thumbnail.icon} boxSize={{ md: "7rem", lg: "9rem", xl: "11rem" }} color="white" />
                 )}
               </Box>
               <VStack gap={0} align="start">
-                <Text color="white" fontWeight="semibold" fontSize="md" lineClamp={{ base: 1, md: 2 }}>
+                <Text color="white" fontWeight="semibold" fontSize="md" lineClamp={2}>
                   {wishlist.name}
                 </Text>
                 {type === 'friends' && wishlist.ownerName && (
-                  <Text color={COLORS.text.secondary} fontSize="sm" lineClamp={{ base: 1, md: 2 }}>
+                  <Text color={COLORS.text.secondary} fontSize="sm" lineClamp={2}>
                     {wishlist.ownerName}
                   </Text>
                 )}
@@ -83,42 +85,6 @@ function WishlistGrid({ wishlists, type, onNavigate }: WishlistGridProps) {
         )
       })}
     </SimpleGrid>
-  )
-}
-
-/**
- * Phone only: the Lists tab covers both pages, so it gets a switch between
- * them. Swapping replaces rather than pushes — flipping back and forth should
- * not pile up entries for the back button to wade through.
- */
-function ListSwitch({ type }: { type: 'friends' | 'mine' }) {
-  const { replace } = useBackNavigation(null)
-
-  const options = [
-    { value: 'mine', label: 'Mine', href: '/wishlists/mine' },
-    { value: 'friends', label: "Friends'", href: '/wishlists/friends' },
-  ] as const
-
-  return (
-    <HStack display={{ base: 'flex', md: 'none' }} gap={1} p={1} mt={3} bg={COLORS.cardDarkLight} borderRadius="full">
-      {options.map((option) => {
-        const isSelected = option.value === type
-        return (
-          <Button
-            key={option.value}
-            flex="1"
-            size="sm"
-            borderRadius="full"
-            bg={isSelected ? 'whiteAlpha.200' : 'transparent'}
-            color={isSelected ? 'white' : COLORS.text.muted}
-            aria-pressed={isSelected}
-            onClick={() => !isSelected && replace(option.href)}
-          >
-            {option.label}
-          </Button>
-        )
-      })}
-    </HStack>
   )
 }
 
@@ -149,6 +115,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_icon: w.thumbnail_icon,
           thumbnail_image: w.thumbnail_image,
           due_date: w.due_date,
+          itemCount: w.item_count,
         }))
         setWishlists(transformed)
       } else {
@@ -163,6 +130,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_image: w.thumbnail_image,
           thumbnail_token: w.thumbnail_token,
           due_date: w.due_date,
+          itemCount: w.item_count,
         }))
         setWishlists(transformed)
       }
@@ -173,49 +141,54 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
     }
   }
 
-  const activeWishlists = wishlists.filter(w => isWishlistActive(w.due_date))
-  const inactiveWishlists = wishlists.filter(w => !isWishlistActive(w.due_date))
+  // A list with no date yet is still current, the same as on home; only a passed date retires one
+  const activeWishlists = wishlists.filter(w => isWishlistCurrent(w.due_date))
+  const inactiveWishlists = wishlists.filter(w => !isWishlistCurrent(w.due_date))
+
+  const phonePage = (
+    <MobileListsPage
+      type={type}
+      loading={loading}
+      current={activeWishlists}
+      past={inactiveWishlists}
+      onOpenList={(id) => router.push(`/wishlist/${id}`)}
+    />
+  )
 
   if (loading) {
     return (
-      <Box h={{ base: '60vh', md: 'calc(100vh - 32px)' }} w="100%" display="flex" alignItems="center" justifyContent="center">
-        <Text color="white">Loading...</Text>
-      </Box>
+      <>
+        {phonePage}
+        <Box h="calc(100vh - 32px)" w="100%" display={{ base: 'none', md: 'flex' }} alignItems="center" justifyContent="center">
+          <Text color="white">Loading...</Text>
+        </Box>
+      </>
     )
   }
 
   return (
+    <>
+    {phonePage}
     <Box
-      /*
-        Desktop only: a fixed-height pane that scrolls inside the layout.
-        On a phone this has to be auto — ResponsiveLayout is already a scroll
-        container, and a second one nested inside it traps the scroll and hides
-        content behind the bottom nav. Letting the page grow lets the layout's
-        own bottom margin clear the nav.
-      */
-      h={{ base: "auto", md: "calc(100vh - 32px)" }}
+      display={{ base: 'none', md: 'block' }}
+      h="calc(100vh - 32px)"
       w="100%"
-      overflowY={{ base: "visible", md: "auto" }}
-      /* Pairing overflow-x:hidden with overflow-y:visible makes the browser
-         compute overflow-y as auto, re-nesting the scroll container. The
-         layout above already clips horizontally on mobile. */
-      overflowX={{ base: "visible", md: "hidden" }}
+      overflowY="auto"
+      overflowX="hidden"
     >
       {/* Header */}
-      <Box bg={COLORS.background} px={{ base: 4, md: 8 }} py={4} position="sticky" top={0} zIndex={10}>
+      <Box bg={COLORS.background} px={8} py={4} position="sticky" top={0} zIndex={10}>
         <HStack gap={4}>
           <BackButton fallback="/" isMobileTab />
-          <Heading size="xl" color="white" display={{ base: 'none', md: 'block' }}>{title}</Heading>
-          <Heading size="xl" color="white" display={{ base: 'block', md: 'none' }}>Wishlists</Heading>
+          <Heading size="xl" color="white">{title}</Heading>
         </HStack>
-        <ListSwitch type={type} />
       </Box>
 
-      <Box px={{ base: 4, md: 8 }} py={{ base: 4, md: 6 }}>
+      <Box px={8} py={6}>
         {wishlists.length === 0 ? (
           <Text color="gray.400">No wishlists found</Text>
         ) : (
-          <VStack align="stretch" gap={{ base: 4, md: 8 }}>
+          <VStack align="stretch" gap={8}>
             {/* Active Section */}
             <Box>
               <Heading size="md" color="white" mb={4}>Active</Heading>
@@ -239,6 +212,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
         )}
       </Box>
     </Box>
+    </>
   )
 }
 

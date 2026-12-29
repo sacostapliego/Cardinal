@@ -28,3 +28,16 @@ export const COLORS = {
    */
   itemTileGray: 'rgb(58, 58, 58)'
 };
+
+/**
+ * Phone colours from design/design.md, on top of COLORS. The page background
+ * stays COLORS.background, because the layout and the bottom bar share it.
+ */
+export const PHONE = {
+  surface: '#1C1C1E',
+  surfacePressed: '#343438',
+  divider: '#303035',
+  textSecondary: '#A1A1AA',
+  /** Dates coming up soon. The theme red is too dark for small text here. */
+  urgent: '#F2758A',
+};

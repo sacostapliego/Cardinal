@@ -194,11 +194,11 @@ export function HomeHeader({ displayName, profileImage, notifications, onNavigat
   return (
     <HStack
       px={{ base: 4, md: 8 }}
-      h={{ base: '60px', md: '72px' }}
+      minH={{ base: '60px', md: '72px' }}
       gap={4}
       color={COLORS.text.primary}
     >
-      <Text fontSize={{ base: '20px', md: '22px' }} fontWeight="bold" lineClamp={1}>
+      <Text fontSize={{ base: '1.75rem', md: '22px' }} lineHeight={{ base: '1.2', md: undefined }} fontWeight={{ base: 'semibold', md: 'bold' }} lineClamp={{ base: 2, md: 1 }}>
         {greeting()}, {displayName}
       </Text>
 

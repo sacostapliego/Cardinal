@@ -4,12 +4,14 @@ import { Box, VStack, HStack, Heading, Text, Button, Avatar } from '@chakra-ui/r
 import { LuUserPlus, LuChevronRight, LuCheck, LuX } from 'react-icons/lu'
 import { useRouter } from 'next/navigation'
 import { useState, useEffect } from 'react'
-import { COLORS } from '../styles/common'
+import { COLORS, PHONE } from '../styles/common'
 import { friendsAPI, type FriendInfo, type FriendRequestInfo } from '../services/friends'
 import { toaster } from '../components/ui/toaster'
 import { profileImageUrl } from '../utils/imageUrls'
 import { AddFriendModal } from '../components/friends/AddFriendModal'
+import { MobileFriendsList } from '../components/friends/MobileFriendsList'
 import { Tabs } from '@chakra-ui/react'
+import { FriendsSkeleton } from '../components/friends/FriendsSkeleton'
 import { BackButton } from '../components/common/BackButton'
 
 function FriendsPage() {
@@ -26,7 +28,6 @@ function FriendsPage() {
 
   const loadData = async () => {
     try {
-      setLoading(true)
       const [friendsList, friendRequests] = await Promise.all([
         friendsAPI.getFriendsList(),
         friendsAPI.getFriendRequests()
@@ -90,9 +91,12 @@ function FriendsPage() {
 
   if (loading) {
     return (
-      <Box h={{ base: '60vh', md: 'calc(100vh - 32px)' }} w="100%" display="flex" alignItems="center" justifyContent="center">
-        <Text color="white">Loading...</Text>
-      </Box>
+      <>
+        <FriendsSkeleton />
+        <Box h="calc(100vh - 32px)" w="100%" display={{ base: 'none', md: 'flex' }} alignItems="center" justifyContent="center">
+          <Text color="white">Loading...</Text>
+        </Box>
+      </>
     )
   }
 
@@ -110,17 +114,31 @@ function FriendsPage() {
       overflowY={{ base: "visible", md: "auto" }}
       p={{ base: 4, md: 6 }}
     >
-      <VStack align="stretch" gap={6} maxW="800px" mx="auto">
+      <VStack align="stretch" gap={{ base: 5, md: 6 }} maxW="800px" mx="auto">
         {/* Header */}
         <HStack justify="space-between">
           <HStack gap={3}>
             <BackButton fallback="/" isMobileTab />
-            <Heading size="xl" color="white">Friends</Heading>
+            <Box>
+              <Heading size={{ base: '3xl', md: 'xl' }} color="white">Friends</Heading>
+              {friends.length > 0 && (
+                <Box display={{ base: 'block', md: 'none' }}>
+                  <Text color={PHONE.textSecondary} fontSize="0.875rem">
+                    {friends.length} {friends.length === 1 ? 'friend' : 'friends'}
+                  </Text>
+                </Box>
+              )}
+            </Box>
           </HStack>
+          {/* Quiet on a phone, where red is kept for alerts. The negative margin
+              lines the label up with the rows' right edge. */}
           <Button
-            bg={COLORS.primary}
+            bg={{ base: 'transparent', md: COLORS.primary }}
             color={COLORS.text.primary}
             size="sm"
+            h={{ base: '2.75rem', md: '9' }}
+            alignSelf={{ base: 'flex-start', md: 'auto' }}
+            mr={{ base: -3, md: 0 }}
             onClick={() => setIsAddFriendOpen(true)}
           >
             <HStack>
@@ -130,8 +148,18 @@ function FriendsPage() {
           </Button>
         </HStack>
 
-        {/* Tabs */}
-        <Tabs.Root 
+        <MobileFriendsList
+          friends={friends}
+          requests={requests}
+          onOpenFriend={(id) => router.push(`/profile/${id}`)}
+          onAccept={handleAcceptRequest}
+          onDecline={handleDeclineRequest}
+          onAddFriend={() => setIsAddFriendOpen(true)}
+        />
+
+        {/* Tabs (desktop) */}
+        <Tabs.Root
+          display={{ base: 'none', md: 'block' }}
           value={activeTab} 
           onValueChange={(e) => setActiveTab(e.value as 'friends' | 'requests')}
           variant="enclosed"

@@ -24,7 +24,7 @@ export interface UpNextList {
   claimedByYou: number
 }
 
-const MAX_ROWS = 4
+export const MAX_ROWS = 4
 
 const DEFAULT_ACCENT = COLORS.primary
 
@@ -50,14 +50,14 @@ function heroGradient(accent: string): string {
   return `linear-gradient(to right, ${base} 0%, ${getLightColor(base, HERO_LIGHTEN)} 100%)`
 }
 
-interface UpNextHeroProps {
+export interface UpNextHeroProps {
   group: UpNextGroup<UpNextList>
   /** Titles of the viewer's OWN lists sharing this date — mentioned, not given rows. */
   ownListTitles?: string[]
   onOpenList: (wishlistId: string) => void
 }
 
-function Thumbnail({ list, size }: { list: UpNextList; size: string }) {
+export function Thumbnail({ list, size, radius = 'md' }: { list: UpNextList; size: string; radius?: string }) {
   const thumbnail = resolveWishlistThumbnail(list)
 
   return (
@@ -65,9 +65,9 @@ function Thumbnail({ list, size }: { list: UpNextList; size: string }) {
       w={size}
       h={size}
       flexShrink={0}
-      borderRadius="md"
+      borderRadius={radius}
       overflow="hidden"
-      bg={thumbnail.type === 'image' ? 'transparent' : list.color || COLORS.cardGray}
+      bg={list.color || COLORS.cardGray}
       display="flex"
       alignItems="center"
       justifyContent="center"
@@ -81,15 +81,26 @@ function Thumbnail({ list, size }: { list: UpNextList; size: string }) {
   )
 }
 
-/** `maxWidth` caps the bar on wide cards; it always shrinks to the column it sits in. */
-function ClaimProgress({ list, maxWidth }: { list: UpNextList; maxWidth?: string }) {
+/**
+ * `maxWidth` caps the bar on wide cards; it always shrinks to the column it sits in.
+ * `track` is the unfilled part: the default is made for a coloured card.
+ */
+export function ClaimProgress({
+  list,
+  maxWidth,
+  track = 'rgba(0,0,0,0.18)',
+}: {
+  list: UpNextList
+  maxWidth?: string
+  track?: string
+}) {
   const total = Math.max(list.itemCount, 0)
   const claimed = Math.min(list.claimedByYou, total)
   const pct = total > 0 ? Math.round((claimed / total) * 100) : 0
 
   return (
     <VStack align="stretch" gap={1.5} w="100%" maxW={maxWidth} minW={0}>
-      <Box h="6px" borderRadius="full" bg="rgba(0,0,0,0.18)" overflow="hidden">
+      <Box h="6px" borderRadius="full" bg={track} overflow="hidden">
         <Box h="100%" w={`${pct}%`} borderRadius="full" bg={COLORS.white} transition="width 0.3s" />
       </Box>
       <Text fontSize="xs" color={COLORS.text.secondary}>
@@ -101,7 +112,7 @@ function ClaimProgress({ list, maxWidth }: { list: UpNextList; maxWidth?: string
   )
 }
 
-function OwnListNote({ titles }: { titles: string[] }) {
+export function OwnListNote({ titles }: { titles: string[] }) {
   if (titles.length === 0) return null
 
   return (

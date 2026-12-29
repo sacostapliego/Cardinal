@@ -8,7 +8,7 @@ import { COLORS } from '../../styles/common'
  * Shimmering placeholder block.
  * Replaces the blank panel the home page used to show while its fetches resolve.
  */
-function Sk({ w, h, rounded = 'md' }: { w: string; h: string; rounded?: string }) {
+export function Sk({ w, h, rounded = 'md' }: { w: string; h: string; rounded?: string }) {
   return (
     <Box
       w={w}
@@ -19,6 +19,7 @@ function Sk({ w, h, rounded = 'md' }: { w: string; h: string; rounded?: string }
         background: 'linear-gradient(90deg, #1a1a1a 0%, #242424 50%, #1a1a1a 100%)',
         backgroundSize: '200% 100%',
         animation: 'home-skeleton-shimmer 1.4s ease-in-out infinite',
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
         '@keyframes home-skeleton-shimmer': {
           '0%': { backgroundPosition: '200% 0' },
           '100%': { backgroundPosition: '-200% 0' },
@@ -56,9 +57,37 @@ function SectionHeading() {
   )
 }
 
+/** Phone: greeting, then rows of covers. Up Next is not promised, as it often isn't there. */
+function PhoneSkeleton() {
+  return (
+    <Box display={{ base: 'block', md: 'none' }} px={4} overflow="hidden">
+      <HStack h="60px" justifyContent="space-between">
+        <Sk w="15rem" h="1.75rem" />
+        <Sk w="2rem" h="2rem" rounded="full" />
+      </HStack>
+      {[0, 1].map((section) => (
+        <Box key={section} mt={section === 0 ? 5 : 10}>
+          <Sk w="8rem" h="1.25rem" />
+          <HStack gap={4} mt={4}>
+            {[0, 1, 2].map((card) => (
+              <VStack key={card} align="start" gap={2}>
+                <Sk w="10rem" h="10rem" rounded="2xl" />
+                <Sk w="7rem" h="1rem" />
+                <Sk w="4rem" h="0.75rem" />
+              </VStack>
+            ))}
+          </HStack>
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
 export function HomeSkeleton() {
   return (
     <Box w="100%" bg={COLORS.background} py={2} aria-busy="true">
+      <PhoneSkeleton />
+
       {/* header */}
       <HStack display={{ base: 'none', md: 'flex' }} px={8} h="72px" gap={4}>
         <Sk w="260px" h="26px" />
@@ -67,7 +96,7 @@ export function HomeSkeleton() {
         <Sk w="32px" h="32px" rounded="full" />
       </HStack>
 
-      <VStack align="stretch" gap={7}>
+      <VStack display={{ base: 'none', md: 'flex' }} align="stretch" gap={7}>
         {/* up next */}
         <Box px={{ base: 4, md: 8 }}>
           <Box bg={COLORS.cardDark} borderRadius="lg" p={5}>

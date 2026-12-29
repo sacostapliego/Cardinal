@@ -107,6 +107,17 @@ export function formatDueDate(due_date?: string | null): string | null {
   return due.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
 }
 
+/**
+ * A due date for a small label: "in 6 days" while it is close, "Jun 2029" once
+ * counting days stops meaning anything. Null when undated or past.
+ */
+export function formatDueShort(due_date?: string | null): string | null {
+  const days = daysUntil(due_date)
+  if (days === null || days < 0) return null
+  if (days <= UPCOMING_HORIZON_DAYS) return formatCountdown(due_date)
+  return parseLocalDate(due_date)!.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+}
+
 interface DatedWishlist {
   due_date?: string | null
 }

@@ -1,8 +1,8 @@
 'use client'
 
-import { Box, VStack, Heading, Text, IconButton, HStack, Image, Button } from '@chakra-ui/react'
+import { Avatar, Box, VStack, Heading, Text, IconButton, HStack, Button } from '@chakra-ui/react'
 import { useRouter } from 'next/navigation'
-import { LuEllipsisVertical, LuSettings } from 'react-icons/lu'
+import { LuSettings } from 'react-icons/lu'
 import { BackButton } from '../components/common/BackButton'
 import { useEffect, useState } from 'react'
 import { COLORS } from '../styles/common'
@@ -11,15 +11,22 @@ import { profileImageUrl } from '../utils/imageUrls'
 import { SizeCards } from '../components/profile/SizeCards'
 import userAPI, { type PublicUserDetailsResponse } from '../services/user'
 import { friendsAPI, type FriendWishlistResponse } from '../services/friends'
+import { ProfileSkeleton } from '../components/profile/ProfileSkeleton'
 import { WishlistCarousel } from '../components/home/WishlistCarousel'
+import { SectionHeader } from '../components/common/SectionHeader'
+import { WishlistPreviewGrid } from '../components/common/WishlistPreviewCard'
 import { EditSizesModal } from '../components/modals/EditSizesModal'
 
 interface WishlistDisplayItem {
   id: string
   name: string
-  ownerName: string
   image?: string
   color?: string
+  thumbnail_type?: 'icon' | 'image'
+  thumbnail_icon?: string | null
+  thumbnail_image?: string | null
+  due_date?: string | null
+  itemCount?: number
 }
 
 interface ProfilePageProps {
@@ -68,9 +75,13 @@ function ProfilePage({ userId }: ProfilePageProps) {
       const transformed: WishlistDisplayItem[] = ownerWishlists.map((w: FriendWishlistResponse) => ({
         id: w.id,
         name: w.title,
-        ownerName: w.owner_name ?? w.owner_username ?? 'Unknown',
         image: w.image,
         color: w.color,
+        thumbnail_type: w.thumbnail_type,
+        thumbnail_icon: w.thumbnail_icon,
+        thumbnail_image: w.thumbnail_image,
+        due_date: w.due_date,
+        itemCount: w.item_count,
       }))
       
       setFriendWishlists(transformed)
@@ -118,9 +129,12 @@ function ProfilePage({ userId }: ProfilePageProps) {
 
   if (loading || (!isSelf && !publicUser)) {
     return (
-      <Box h="calc(100vh - 32px)" w="100%" display="flex" alignItems="center" justifyContent="center">
-        <Text color="white">Loading...</Text>
-      </Box>
+      <>
+        <ProfileSkeleton />
+        <Box h="calc(100vh - 32px)" w="100%" display={{ base: 'none', md: 'flex' }} alignItems="center" justifyContent="center">
+          <Text color="white">Loading...</Text>
+        </Box>
+      </>
     )
   }
 
@@ -134,7 +148,6 @@ function ProfilePage({ userId }: ProfilePageProps) {
     )
   }
 
-  const profileImage = target.id ? profileImageUrl(target.id) : null
   const displayName = target.name || target.username
 
   const sizeValues = {
@@ -163,8 +176,16 @@ function ProfilePage({ userId }: ProfilePageProps) {
       overflowY={{ base: "visible", md: "auto" }}
       bg={COLORS.background}
     >
-      {/* Header */}
-      <Box bg={COLORS.background} px={{ base: 4, md: 8 }} py={4} position="sticky" top={0} zIndex={10}>
+      {/* Header - scrolls away on a phone, as on the wishlist page */}
+      <Box
+        bg={COLORS.background}
+        px={{ base: 4, md: 8 }}
+        pt={{ base: 1, md: 4 }}
+        pb={{ base: 0, md: 4 }}
+        position={{ base: 'static', md: 'sticky' }}
+        top={0}
+        zIndex={10}
+      >
         <HStack>
           {/* Your own profile is the "You" tab on a phone; a friend's is a step from Friends */}
           {isSelf ? <BackButton fallback="/" isMobileTab /> : <BackButton fallback={backFallback} />}
@@ -182,57 +203,29 @@ function ProfilePage({ userId }: ProfilePageProps) {
               <LuSettings />
             </IconButton>
           )}
-
-          {!isSelf && (
-            <IconButton
-              aria-label="Settings"
-              variant="ghost"
-              onClick={() => console.log('/settings')}
-              color="white"
-              size="lg"
-            >
-              <LuEllipsisVertical />
-            </IconButton>
-          )} 
         </HStack>
       </Box>
 
       {/* Profile Content */}
       <VStack gap={6} align="stretch">
-        <Box gap={6} px={{ base: 4, md: 8 }} py={{ base: 5, md: 8 }}>
+        <Box gap={6} px={{ base: 4, md: 8 }} pt={{ base: 2, md: 8 }} pb={{ base: 5, md: 8 }}>
           {/* Profile Image and User Info */}
           <VStack gap={4}>
-            <Box
-              w="120px"
-              h="120px"
-              borderRadius="full"
-              overflow="hidden"
+            {/* Falls back to initials: the photo address answers 404 for people without one */}
+            <Avatar.Root
+              boxSize={{ base: '10rem', md: '120px' }}
               bg={COLORS.cardGray}
-              display="flex"
-              alignItems="center"
-              justifyContent="center"
               flexShrink={0}
             >
-              {profileImage ? (
-                <Image
-                  src={profileImage}
-                  alt={displayName}
-                  w="100%"
-                  h="100%"
-                  objectFit="cover"
-                />
-              ) : (
-                <Text color={COLORS.text.secondary} fontSize="4xl" fontWeight="bold">
-                  {displayName?.charAt(0).toUpperCase() || '?'}
-                </Text>
-              )}
-            </Box>
+              <Avatar.Fallback name={displayName} fontSize="3rem" color={COLORS.text.secondary} />
+              <Avatar.Image src={profileImageUrl(target.id)} alt={displayName} />
+            </Avatar.Root>
 
             <VStack gap={1}>
-              <Heading size="xl" color="white">
+              <Heading size={{ base: '3xl', md: 'xl' }} color="white" textAlign="center" wordBreak="break-word">
                 {displayName}
               </Heading>
-              <Text color={COLORS.text.secondary} fontSize="lg">
+              <Text color={COLORS.text.secondary} fontSize={{ base: 'md', md: 'lg' }}>
                 @{target.username}
               </Text>
             </VStack>
@@ -240,18 +233,22 @@ function ProfilePage({ userId }: ProfilePageProps) {
 
           {/* Sizes Section */}
           {(hasSizes || isSelf) && (
-            <Box mt={6}>
+            <Box mt={{ base: 8, md: 6 }}>
               <HStack justify="space-between" align="center" mb={3}>
-                <Text fontSize="lg" fontWeight="semibold" color="white">
+                <Text fontSize={{ base: 'xl', md: 'lg' }} fontWeight="semibold" color="white">
                   Sizes
                 </Text>
                 {isSelf && (
                   <Button
                     size="sm"
                     variant="ghost"
+                    h={{ base: '2.75rem', md: '9' }}
+                    color="white"
+                    mr={{ base: -3, md: 0 }}
+                    aria-label="Edit sizes"
                     onClick={() => setIsEditSizesOpen(true)}
                   >
-                    Edit Sizes
+                    Edit
                   </Button>
                 )}
               </HStack>
@@ -259,7 +256,7 @@ function ProfilePage({ userId }: ProfilePageProps) {
                 <SizeCards values={sizeValues} />
               ) : (
                 <Text color={COLORS.text.secondary} fontSize="sm">
-                  No sizes added yet. Click "Edit Sizes" to add your size preferences.
+                  No sizes added yet. Add yours so friends know what fits.
                 </Text>
               )}
             </Box>
@@ -267,9 +264,17 @@ function ProfilePage({ userId }: ProfilePageProps) {
         </Box>
 
         {!isSelf && friendWishlists.length > 0 && (
-          <Box>
+          <Box px={4} pb={6} display={{ base: 'block', md: 'none' }}>
+            <SectionHeader title="Saved Lists" />
+            <WishlistPreviewGrid wishlists={friendWishlists} onOpen={(id) => router.push(`/wishlist/${id}`)} />
+          </Box>
+        )}
+
+        {!isSelf && friendWishlists.length > 0 && (
+          <Box display={{ base: 'none', md: 'block' }}>
             <WishlistCarousel 
               title="Saved Lists"
+              hideShowAll
               wishlists={friendWishlists}
               onWishlistClick={(id) => router.push(`/wishlist/${id}`)}
             />
