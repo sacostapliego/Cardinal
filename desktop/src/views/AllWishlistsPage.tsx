@@ -24,6 +24,7 @@ interface Wishlist {
   itemCount?: number
   ownerName?: string
   due_date?: string | null
+  created_at?: string
 }
 
 interface AllWishlistsPageProps {
@@ -115,6 +116,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_icon: w.thumbnail_icon,
           thumbnail_image: w.thumbnail_image,
           due_date: w.due_date,
+          created_at: w.created_at,
           itemCount: w.item_count,
         }))
         setWishlists(transformed)
@@ -130,6 +132,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_image: w.thumbnail_image,
           thumbnail_token: w.thumbnail_token,
           due_date: w.due_date,
+          created_at: w.created_at,
           itemCount: w.item_count,
         }))
         setWishlists(transformed)

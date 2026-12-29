@@ -17,6 +17,8 @@ Layout changes apply below the `md` breakpoint only. Colours, type sizes, corner
 ## Lists
 - Current lists start right under the Mine / Friends' switch. Older ones sit under "Past".
 - Covers show the item count, date and owner.
+- A search field and three sort buttons (Soonest, Newest, A–Z), the same on Mine and Friends'. The
+  matching and ordering are in `utils/listSearch.ts`.
 - The title and switch stay in place while a page loads, so switching only changes the covers.
 
 ## Friends

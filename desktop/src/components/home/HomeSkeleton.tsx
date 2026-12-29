@@ -71,7 +71,7 @@ function PhoneSkeleton() {
           <HStack gap={4} mt={4}>
             {[0, 1, 2].map((card) => (
               <VStack key={card} align="start" gap={2}>
-                <Sk w="10rem" h="10rem" rounded="2xl" />
+                <Sk w="10rem" h="10rem" rounded="md" />
                 <Sk w="7rem" h="1rem" />
                 <Sk w="4rem" h="0.75rem" />
               </VStack>

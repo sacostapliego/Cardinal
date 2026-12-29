@@ -18,7 +18,7 @@ export function EmptyState({ title, message, action }: EmptyStateProps) {
           mt={4}
           h="2.75rem"
           px={6}
-          borderRadius="full"
+          borderRadius="md"
           bg={COLORS.white}
           color={COLORS.background}
           fontWeight="semibold"

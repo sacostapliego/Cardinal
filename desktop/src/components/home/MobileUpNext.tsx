@@ -29,7 +29,7 @@ export function MobileUpNext({ group, ownListTitles = [], onOpenList }: UpNextHe
       <Box px={4}>
         <SectionHeader title="Up Next" />
         <HStack gap={4} align="center">
-          <Thumbnail list={list} size="7.5rem" radius="2xl" />
+          <Thumbnail list={list} size="7.5rem" radius="md" />
           <Box flex="1" minW={0}>
             <Text color={COLORS.white} fontSize="1.25rem" fontWeight="semibold" lineHeight="1.25" lineClamp={2}>
               {list.title}
@@ -46,7 +46,7 @@ export function MobileUpNext({ group, ownListTitles = [], onOpenList }: UpNextHe
           w="100%"
           h="2.75rem"
           mt={4}
-          borderRadius="xl"
+          borderRadius="md"
           bg={COLORS.white}
           color={COLORS.background}
           fontWeight="semibold"
@@ -69,7 +69,7 @@ export function MobileUpNext({ group, ownListTitles = [], onOpenList }: UpNextHe
         {visible.map((list) => (
           <PlainRow
             key={list.id}
-            leading={<Thumbnail list={list} size="3.5rem" radius="xl" />}
+            leading={<Thumbnail list={list} size="3.5rem" radius="md" />}
             title={`${list.ownerName} • ${list.title}`}
             subtitle={claimLine(list)}
             trailing={<Box as={LuChevronRight} boxSize="18px" color={PHONE.textSecondary} flexShrink={0} />}

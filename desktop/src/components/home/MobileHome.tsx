@@ -54,7 +54,7 @@ function ClaimedRow({ item, onOpen }: { item: ClaimedItem; onOpen: () => void })
         <Box
           boxSize="3.5rem"
           flexShrink={0}
-          borderRadius="xl"
+          borderRadius="md"
           overflow="hidden"
           display="flex"
           alignItems="center"

@@ -155,9 +155,8 @@ Size text in `rem` so it scales. Avoid excessive font weights and all-caps label
 
 ### Shape and spacing
 
-- Use a consistent corner-radius system.
-- Large image containers/cards: approximately 16–20 pt radius.
-- Smaller controls: approximately 12–16 pt radius.
+- Covers, photos and buttons on Home and Lists use the wishlist page's small corners: `md`, 6 px. Do not round them further.
+- Something nested inside a rounded control goes one step smaller (`sm`).
 - Pills: fully rounded only when the control is genuinely pill-shaped.
 - Use a consistent spacing scale (for example 4, 8, 12, 16, 20, 24, 32).
 - Prefer generous, deliberate spacing over decorative dividers.
@@ -300,7 +299,7 @@ The image should be the visual anchor of the card.
 
 #### Card surface
 
-No surface around the card: a cover with its text beneath, corners around 16 px. No shadow, outline, or blur.
+No surface around the card: a cover with its text beneath, corners `md` (6 px), as on the wishlist page. No shadow, outline, or blur.
 
 ### D. Empty states
 
@@ -310,9 +309,15 @@ Design intentional empty states for:
 
 Use concise copy and a clear next action where appropriate. Avoid oversized illustrations or emoji.
 
-### E. Left out on purpose
+### E. Search and sort
 
-No search, sorting, or "recently updated". They add controls to a page people can already scan, and the updated date on a list is not a reliable sign of new items. The + button already covers creating a list.
+The same on Mine and Friends'.
+
+- A search field under the switch. It matches list names, and owners' names on Friends'.
+- Sort buttons under it: Soonest, Newest, A–Z. Always visible, as on the wishlist page; tapping the chosen one again clears it.
+- Both apply to current and past lists, which stay in their own sections.
+- Hide them when there are no lists at all.
+- No "recently updated" sort: the updated date on a list is not a reliable sign of new items.
 
 ### Lists screen success criteria
 

@@ -6,6 +6,8 @@ import { EmptyState } from '../common/EmptyState'
 import { SectionHeader } from '../common/SectionHeader'
 import { WishlistPreviewGrid, type PreviewWishlist } from '../common/WishlistPreviewCard'
 import { Sk } from '../home/HomeSkeleton'
+import { searchLists, sortLists, type ListSort } from '../../utils/listSearch'
+import { ListSearch } from './ListSearch'
 import { CreateWishlistModal } from './CreateWishlistModal'
 
 type ListsType = 'friends' | 'mine'
@@ -24,7 +26,7 @@ function ListSwitch({ type }: { type: ListsType }) {
   ] as const
 
   return (
-    <HStack gap={0} p={1} mt={4} bg={PHONE.surface} borderRadius="xl">
+    <HStack gap={0} p={1} mt={4} bg={PHONE.surface} borderRadius="md">
       {options.map((option) => {
         const isSelected = option.value === type
         return (
@@ -32,7 +34,7 @@ function ListSwitch({ type }: { type: ListsType }) {
             key={option.value}
             flex="1"
             h="2.5rem"
-            borderRadius="lg"
+            borderRadius="sm"
             bg={isSelected ? PHONE.surfacePressed : 'transparent'}
             color={isSelected ? COLORS.white : PHONE.textSecondary}
             fontWeight={isSelected ? 'semibold' : 'medium'}
@@ -61,24 +63,43 @@ interface MobileListsPageProps {
  */
 export function MobileListsPage({ type, loading, current, past, onOpenList }: MobileListsPageProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<ListSort | null>(null)
+
+  const isEmpty = !loading && current.length + past.length === 0
+  const shownCurrent = sortLists(searchLists(current, query), sort)
+  const shownPast = sortLists(searchLists(past, query), sort)
 
   return (
     <Box display={{ base: 'block', md: 'none' }} p={4} pb={6}>
       <Heading size="3xl" color={COLORS.white}>Wishlists</Heading>
       <ListSwitch type={type} />
 
-      <Box mt={6}>
+      {/* Kept while loading, so the covers do not jump down when they arrive */}
+      {!isEmpty && (
+        <Box mt={3}>
+          <ListSearch
+            query={query}
+            onQueryChange={setQuery}
+            placeholder={type === 'mine' ? 'Search lists' : 'Search lists or friends'}
+            sort={sort}
+            onSortChange={setSort}
+          />
+        </Box>
+      )}
+
+      <Box mt={3}>
         {loading ? (
           <SimpleGrid columns={2} columnGap={4} rowGap={6} aria-busy="true" aria-label="Loading wishlists">
             {[0, 1, 2, 3].map((n) => (
               <Box key={n}>
-                <Box aspectRatio={1}><Sk w="100%" h="100%" rounded="2xl" /></Box>
+                <Box aspectRatio={1}><Sk w="100%" h="100%" rounded="md" /></Box>
                 <Box mt={3}><Sk w="75%" h="1rem" /></Box>
                 <Box mt={2}><Sk w="45%" h="0.75rem" /></Box>
               </Box>
             ))}
           </SimpleGrid>
-        ) : current.length + past.length === 0 ? (
+        ) : isEmpty ? (
           type === 'mine' ? (
             <EmptyState
               title="No wishlists yet"
@@ -91,13 +112,19 @@ export function MobileListsPage({ type, loading, current, past, onOpenList }: Mo
               message="Open a list a friend shares with you and save it to keep it here."
             />
           )
+        ) : shownCurrent.length + shownPast.length === 0 ? (
+          <EmptyState
+            title="No lists found"
+            message={`Nothing matches “${query.trim()}”.`}
+            action={{ label: 'Clear search', onClick: () => setQuery('') }}
+          />
         ) : (
           <>
-            <WishlistPreviewGrid wishlists={current} onOpen={onOpenList} />
-            {past.length > 0 && (
-              <Box mt={current.length > 0 ? 8 : 0}>
+            <WishlistPreviewGrid wishlists={shownCurrent} onOpen={onOpenList} />
+            {shownPast.length > 0 && (
+              <Box mt={shownCurrent.length > 0 ? 8 : 0}>
                 <SectionHeader title="Past" />
-                <WishlistPreviewGrid wishlists={past} onOpen={onOpenList} />
+                <WishlistPreviewGrid wishlists={shownPast} onOpen={onOpenList} />
               </Box>
             )}
           </>

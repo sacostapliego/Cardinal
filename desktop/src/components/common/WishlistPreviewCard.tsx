@@ -16,6 +16,7 @@ export interface PreviewWishlist {
   /** Loads the cover of a private list; see utils/imageUrls.ts. */
   thumbnail_token?: string | null
   due_date?: string | null
+  created_at?: string
   itemCount?: number
 }
 
@@ -52,7 +53,7 @@ export function WishlistPreviewCard({ wishlist, onClick }: WishlistPreviewCardPr
       <Box
         w="100%"
         aspectRatio={1}
-        borderRadius="2xl"
+        borderRadius="md"
         overflow="hidden"
         display="flex"
         alignItems="center"
