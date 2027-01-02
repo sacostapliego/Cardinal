@@ -9,6 +9,8 @@ import { useAuth } from '../context/AuthContext'
 import { toaster } from '../components/ui/toaster'
 import { OwnerWishlistView } from '../components/wishlists/OwnerWishlistView'
 import { SharedWishlistView } from '../components/wishlists/SharedWishlistView'
+import { AddItemModal } from '../components/items/AddItemModal'
+import { EmptyState } from '../components/common/EmptyState'
 import { WishlistItemView, type SortOption } from '../components/wishlists/WishlistItemView'
 import { useWishlistDetail } from '../hooks/useWislistDetail'
 import { useScrollToTop } from '../hooks/useScrollToTop'
@@ -93,6 +95,7 @@ function WishlistPage({ id }: WishlistPageProps) {
   const [isOwner, setIsOwner] = useState(false)
   const [sortBy, setSortBy] = useState<SortOption>('none')
   const [isSelectionMode, setIsSelectionMode] = useState(false)
+  const [isAddItemOpen, setIsAddItemOpen] = useState(false)
   const [selectedItems, setSelectedItems] = useState<string[]>([])
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(wishlist?.default_view || 'list')
 
@@ -362,9 +365,26 @@ function WishlistPage({ id }: WishlistPageProps) {
             />
           )
         ) : (
-          <Box px={{ base: 4, md: 8 }} py={4}>
-            <Text color="gray.400">No items yet...</Text>
-          </Box>
+          <>
+            {isOwner && (
+              <Box display={{ base: 'block', md: 'none' }} px={4}>
+                <EmptyState
+                  title="No items yet"
+                  message="Add the first thing you would like."
+                  action={{ label: 'Add item', onClick: () => setIsAddItemOpen(true) }}
+                />
+              </Box>
+            )}
+            <Box display={{ base: isOwner ? 'none' : 'block', md: 'block' }} px={{ base: 4, md: 8 }} py={4}>
+              <Text color="gray.400">No items yet...</Text>
+            </Box>
+            <AddItemModal
+              isOpen={isAddItemOpen}
+              onClose={() => setIsAddItemOpen(false)}
+              preSelectedWishlistId={wishlist.id}
+              onSuccess={refetchItems}
+            />
+          </>
         )}
       </VStack>
     </Box>

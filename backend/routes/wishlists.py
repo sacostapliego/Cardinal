@@ -1,3 +1,4 @@
+from datetime import datetime
 from html import escape
 import os
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -16,6 +17,7 @@ from middleware.auth import get_current_user
 from models.user import User
 
 from services.item_counts import item_counts
+from services.list_activity import last_activity
 from services.s3_service import (
     ImageSize, upload_file_to_s3, delete_file_from_s3, image_token, image_token_matches, serve_image
 )
@@ -40,10 +42,13 @@ def validate_visibility_mode(mode: Optional[str]) -> Optional[str]:
         )
     return mode
 
-def build_wishlist_response(db_wishlist: Wishlist, item_count: int) -> dict:
+def build_wishlist_response(
+    db_wishlist: Wishlist, item_count: int, last_activity_at: Optional[datetime] = None
+) -> dict:
     """Helper to build a wishlist response dict with item count"""
     response_data = {k: v for k, v in db_wishlist.__dict__.items() if not k.startswith('_')}
     response_data['item_count'] = item_count
+    response_data['last_activity_at'] = last_activity_at
     response_data['thumbnail_token'] = image_token(db_wishlist.thumbnail_image)
     return response_data
 
@@ -122,7 +127,11 @@ def get_wishlists(
     ).offset(skip).limit(limit).all()
 
     counts = item_counts(db, (wishlist.id for wishlist in wishlists))
-    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
+    activity = last_activity(db, wishlists)
+    return [
+        build_wishlist_response(wishlist, counts.get(wishlist.id, 0), activity.get(wishlist.id))
+        for wishlist in wishlists
+    ]
 
 @router.get('/{wishlist_id}', response_model=WishlistResponse)
 def get_wishlist(
@@ -292,7 +301,11 @@ def get_user_wishlists(
     ).offset(skip).limit(limit).all()
 
     counts = item_counts(db, (wishlist.id for wishlist in wishlists))
-    return [build_wishlist_response(wishlist, counts.get(wishlist.id, 0)) for wishlist in wishlists]
+    activity = last_activity(db, wishlists)
+    return [
+        build_wishlist_response(wishlist, counts.get(wishlist.id, 0), activity.get(wishlist.id))
+        for wishlist in wishlists
+    ]
 
 @router.get('/public/{wishlist_id}', response_model=WishlistResponse)
 def get_public_wishlist(

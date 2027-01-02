@@ -9,6 +9,7 @@ from models.saved_wishlist import SavedWishlist, SavedWishlistCreate
 from models import limits
 from middleware.auth import get_current_user
 from services.item_counts import item_counts
+from services.list_activity import last_activity
 
 from pydantic import BaseModel
 from typing import List
@@ -52,6 +53,7 @@ class FriendWishlistResponse(BaseModel):
     use_item_colors: bool = False
     default_view: str | None = None
     due_date: str | None = None
+    last_activity_at: str | None = None
     
 class FriendInfo(BaseModel):
     id: str
@@ -258,6 +260,7 @@ def get_friends_wishlists(
     ).all()
     
     counts = item_counts(db, (wishlist.id for wishlist, _ in wishlists))
+    activity = last_activity(db, (wishlist for wishlist, _ in wishlists), user_id)
 
     result = []
     for wishlist, user in wishlists:
@@ -281,6 +284,7 @@ def get_friends_wishlists(
             use_item_colors=wishlist.use_item_colors or False,
             default_view=wishlist.default_view,
             due_date=wishlist.due_date.isoformat() if wishlist.due_date else None,
+            last_activity_at=activity[wishlist.id].isoformat() if wishlist.id in activity else None,
         ))
     
     return result

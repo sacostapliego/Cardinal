@@ -23,6 +23,8 @@ export interface Wishlist {
   use_item_colors?: boolean
   default_view?: 'grid' | 'list'
   due_date?: string | null
+  /** Decides whether a list with no date is still active; see isListActive. */
+  last_activity_at?: string | null
   /**
    * 'blind' - the owner never sees who claimed what on their own list.
    * 'open'  - the owner sees claims, and visitors are told before they claim.
@@ -200,6 +202,7 @@ export interface FriendWishlist {
   use_item_colors?: boolean
   default_view?: 'grid' | 'list'
   due_date?: string | null
+  last_activity_at?: string | null
 }
 
 // Item Types

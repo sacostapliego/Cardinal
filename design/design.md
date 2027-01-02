@@ -73,14 +73,18 @@ Do not redesign the wishlist page as part of this work unless a small shared com
 
 ### Existing navigation
 
-Preserve the current bottom navigation:
+The bottom navigation is four places:
 - Home
 - Lists
-- Central create (+) action
 - Friends
 - You
 
-Keep the central create action visually prominent. Do not replace the navigation model or add extra tabs.
+The bar holds places, not actions. Each action sits on the page it belongs to:
+- **New list:** "New List", a white text button at the right of the Lists header, on Mine only.
+- **New item:** the + icon in the header of your own wishlist. It stays an icon, with no label.
+- With no lists, or no items on a list, the empty message has a button for it.
+
+The bar stays docked to the bottom edge, solid, and full width. It does not float. Do not add extra tabs.
 
 ### Existing content model
 
@@ -89,7 +93,7 @@ Each tile represents a wishlist. A wishlist can have:
 - A title
 - An item count
 - An owner (where relevant)
-- An optional due date, which makes the list current or past
+- An optional due date
 
 Do not treat wishlist tiles as individual products. The product rows belong inside the wishlist detail screen.
 
@@ -112,7 +116,7 @@ Colors in use are in `desktop/src/styles/common.ts` as `COLORS` and `PHONE`. Add
 | Primary Text | `#FFFFFF` | Titles, important content, text buttons |
 | Secondary Text | `#A1A1AA` | Supporting labels, metadata, and "Show all" links |
 | Divider | `#303035` | Lines between rows |
-| Main button | `#FFFFFF` with `#141414` text | The one main action, like the + button |
+| Main button | `#FFFFFF` with `#141414` text | The one main action, like "Create wishlist" on an empty page |
 | Theme red | `rgb(196, 30, 58)` | Alert dots |
 | Error red | `#EF4444` | Buttons that delete |
 | Red text | `#F2758A` | Urgent dates. The theme red is too dark for small text on this background |
@@ -259,7 +263,7 @@ Do not use emojis or decorative social badges.
 
 ### A. Header and ownership switcher
 
-Keep “Wishlists” as the screen title.
+Keep “Wishlists” as the screen title. On Mine, "New List" sits at its right as a white text button, like "Add Friend" on Friends.
 
 Keep the Mine / Friends' distinction. Refine the segmented control so it feels like a native iOS control:
 - Subtle track surface.
@@ -270,10 +274,11 @@ Keep the Mine / Friends' distinction. Refine the segmented control so it feels l
 
 Do not make the segmented control overly tall or glossy.
 
-### B. Current and past lists
+### B. Active and inactive lists
 
-- Current lists come first with no heading, straight under the Mine / Friends' switch. A list with no date counts as current.
-- Lists whose date has passed go under one heading, "Past". Leave it out when there are none.
+- Active lists come first with no heading, straight under the Mine / Friends' switch.
+- The rest go under one heading, "Inactive". Leave it out when there are none.
+- The same rule decides it on every page. See [active-lists.md](wishlist/active-lists.md).
 - Do not add an All / Active / Inactive filter. It hides lists behind a control.
 
 ### C. Wishlist grid cards
@@ -315,7 +320,7 @@ The same on Mine and Friends'.
 
 - A search field under the switch. It matches list names, and owners' names on Friends'.
 - Sort buttons under it: Soonest, Newest, A–Z. Always visible, as on the wishlist page; tapping the chosen one again clears it.
-- Both apply to current and past lists, which stay in their own sections.
+- Both apply to active and inactive lists, which stay in their own sections.
 - Hide them when there are no lists at all.
 - No "recently updated" sort: the updated date on a list is not a reliable sign of new items.
 
@@ -427,7 +432,7 @@ Then implement:
 
 1. Reuse the shared design tokens.
 2. Extend the shared wishlist preview card for Home and Lists.
-3. Redesign the Lists grid, with past lists under one heading.
+3. Redesign the Lists grid, with inactive lists under one heading.
 4. Redesign the Home screen hierarchy and collection sections.
 5. Polish transitions, loading states, and empty states.
 6. Verify the result at iPhone size (393 px wide), at 320 px, and on desktop to confirm nothing moved there.
@@ -455,7 +460,7 @@ The redesign is complete when:
 - [ ] Wishlist images have consistent, intentional containers without damaging their original composition.
 - [ ] Home has a clear hierarchy and useful content density.
 - [ ] Lists has a polished, cohesive two-column grid.
-- [ ] Mine / Friends' and current / past lists are easy to understand.
+- [ ] Mine / Friends' and active / inactive lists are easy to understand.
 - [ ] Existing functionality, data, routes, and navigation still work.
 - [ ] The interface remains accessible and responsive.
 - [ ] The wishlist page and the desktop layout remain visually intact.

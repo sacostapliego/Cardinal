@@ -11,6 +11,9 @@ export const UPCOMING_HORIZON_DAYS = 60
  */
 export const CLAIMED_HORIZON_DAYS = 90
 
+/** How long a list with no date stays active after the last thing that happened on it. */
+export const ACTIVE_FOR_DAYS = 90
+
 /** Days out at which a due date starts reading as urgent. */
 export const DUE_SOON_DAYS = 14
 
@@ -51,27 +54,38 @@ export function daysUntil(due_date?: string | null): number | null {
   return Math.round((due.getTime() - startOfToday().getTime()) / msPerDay)
 }
 
-/**
- * Returns true if the wishlist is "active":
- * - has a due_date AND that date is today or in the future
- * Returns false if:
- * - due_date is null/undefined (no date = inactive)
- * - due_date is in the past
- */
-export function isWishlistActive(due_date?: string | null): boolean {
+/** True when the list has a date and it is today or later. */
+export function hasUpcomingDate(due_date?: string | null): boolean {
   const days = daysUntil(due_date)
   return days !== null && days >= 0
 }
 
 /**
- * True when the list is still worth showing on home: either it has no date yet
- * (a list being built toward some future occasion) or that date hasn't passed.
- * Only a list whose date is behind us is "previous", and those are left to the
- * full lists page.
+ * Whether a list is active. Used for your own lists and friends' alike.
+ * - With a date: active until that date has passed.
+ * - With no date: active while something has happened in the last three months.
+ *   The server decides what counts, so a claim never shows on its owner's list.
  */
-export function isWishlistCurrent(due_date?: string | null): boolean {
-  const days = daysUntil(due_date)
-  return days === null || days >= 0
+export function isListActive(list: { due_date?: string | null; last_activity_at?: string | null }): boolean {
+  const days = daysUntil(list.due_date)
+  if (days !== null) return days >= 0
+
+  const lastActivity = Date.parse(list.last_activity_at ?? '')
+  // Unknown: better to show a quiet list than to hide a live one
+  if (Number.isNaN(lastActivity)) return true
+  return Date.now() - lastActivity <= ACTIVE_FOR_DAYS * 24 * 60 * 60 * 1000
+}
+
+/** The same for a claimed item, which is active for as long as its list is. */
+export function isClaimedItemActive(item: {
+  wishlist_due_date?: string | null
+  wishlist_last_activity_at?: string | null
+  claimed_at?: string | null
+}): boolean {
+  return isListActive({
+    due_date: item.wishlist_due_date,
+    last_activity_at: item.wishlist_last_activity_at ?? item.claimed_at,
+  })
 }
 
 /**

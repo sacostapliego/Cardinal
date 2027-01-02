@@ -18,6 +18,7 @@ export interface FriendWishlistResponse {
   use_item_colors?: boolean
   default_view?: 'grid' | 'list'
   due_date?: string | null
+  last_activity_at?: string | null
 }
 
 export interface UserSearchResponse {

@@ -94,5 +94,7 @@ class WishlistResponse(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
     item_count: Optional[int] = 0
+    # Only filled in where lists are fetched together. See services/list_activity.py.
+    last_activity_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)

@@ -20,6 +20,7 @@ from models.item import (
 )
 from middleware.auth import get_current_user, get_current_user_optional
 from services.guest_session import get_guest_token, resolve_guest_session
+from services.list_activity import last_activity
 from services.item_serializer import serialize_item, serialize_items
 from services.rate_limit import rate_limit
 from services.s3_service import (
@@ -831,7 +832,11 @@ def get_my_claimed_items(
     ).filter(
         WishListItem.claimed_by_user_id == uuid.UUID(current_user["user_id"])
     ).all()
-    
+
+    activity = last_activity(
+        db, (item.wishlist for item in items if item.wishlist), uuid.UUID(current_user["user_id"])
+    )
+
     response_items = []
     for item in items:
         owner = item.user
@@ -855,6 +860,9 @@ def get_my_claimed_items(
             "wishlist_id": str(item.wishlist_id) if item.wishlist_id else None,
             "wishlist_color": wishlist.color if wishlist else None,
             "wishlist_due_date": wishlist_due_date,
+            "wishlist_last_activity_at": (
+                activity[item.wishlist_id].isoformat() if item.wishlist_id in activity else None
+            ),
             "claimed_at": item.claimed_at.isoformat() if item.claimed_at else None
         })
     

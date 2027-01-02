@@ -20,10 +20,12 @@ import {
   CLAIMED_HORIZON_DAYS,
   daysUntil,
   getUpNextGroup,
-  isWishlistActive,
-  isWishlistCurrent,
+  hasUpcomingDate,
+  isClaimedItemActive,
+  isListActive,
   isWithinDays,
 } from '../utils/wishlistUtils'
+import { sortLists } from '../utils/listSearch'
 import type { Wishlist as WishlistType } from '../types/types'
 
 /** Days out at which a friend's list starts showing up in the bell. */
@@ -39,6 +41,7 @@ interface Wishlist {
   thumbnail_image?: string | null
   thumbnail_token?: string | null
   due_date?: string | null
+  last_activity_at?: string | null
   itemCount?: number
 }
 
@@ -119,14 +122,17 @@ function HomePage() {
         thumbnail_image: wishlist.thumbnail_image,
         thumbnail_token: wishlist.thumbnail_token,
         due_date: wishlist.due_date,
+        last_activity_at: wishlist.last_activity_at,
         itemCount: wishlist.item_count,
       }))
 
       const transformedClaimedItems = claimedItemsData
-        .filter((item: ClaimedItemResponse) => isWishlistActive(item.wishlist_due_date))
+        .filter(isClaimedItemActive)
+        // Nearest date first, then the ones with no date
         .sort(
           (a: ClaimedItemResponse, b: ClaimedItemResponse) =>
-            (daysUntil(a.wishlist_due_date) ?? 0) - (daysUntil(b.wishlist_due_date) ?? 0)
+            (daysUntil(a.wishlist_due_date) ?? Number.MAX_SAFE_INTEGER) -
+            (daysUntil(b.wishlist_due_date) ?? Number.MAX_SAFE_INTEGER)
         )
         .map((item: ClaimedItemResponse) => ({
           id: item.id,
@@ -160,36 +166,31 @@ function HomePage() {
 
   /**
    * Claimed items shown on home are capped at the horizon: a gift for an
-   * occasion months away isn't something to act on today. Everything stays
+   * occasion months away isn't something to act on today. One with no date
+   * stays, since it may be needed any day. Everything is still
    * visible on /items/claimed, which lists Active and Inactive in full.
    */
   const visibleClaimedItems = useMemo(
-    () => claimedItems.filter((item) => isWithinDays(item.wishlist_due_date, CLAIMED_HORIZON_DAYS)),
+    () =>
+      claimedItems.filter(
+        (item) => !item.wishlist_due_date || isWithinDays(item.wishlist_due_date, CLAIMED_HORIZON_DAYS)
+      ),
     [claimedItems]
   )
 
   const laterClaimedCount = claimedItems.length - visibleClaimedItems.length
 
-  /**
-   * Home shows the lists still ahead of you: upcoming or not yet dated.
-   * Lists whose date has passed stay on /wishlists/mine.
-   */
+  /** Home shows active lists only, yours and friends'. The rest are on the Lists pages. */
   const currentWishlists = useMemo(
-    () => myWishlists.filter((wishlist) => isWishlistCurrent(wishlist.due_date)),
+    () => myWishlists.filter(isListActive),
     [myWishlists]
   )
 
-  /**
-   * Friends' lists are filtered harder than your own: dated and still ahead,
-   * only. An undated list of your own is one you're still building toward, so
-   * Your Lists keeps it — an undated list of someone else's gives you no
-   * occasion to buy for, so it stays on /wishlists/friends.
-   */
+  /** Nearest date first, so lists with no date do not push an occasion out of view. */
   const activeFriendsWishlists = useMemo(
     () =>
-      friendsWishlists
-        .filter((wishlist) => isWishlistActive(wishlist.due_date))
-        .map((wishlist) => ({
+      sortLists(
+        friendsWishlists.filter(isListActive).map((wishlist) => ({
           id: wishlist.id,
           name: wishlist.title,
           image: wishlist.image,
@@ -201,6 +202,8 @@ function HomePage() {
           itemCount: wishlist.item_count,
           ownerName: wishlist.owner_name || wishlist.owner_username,
         })),
+        'soonest'
+      ),
     [friendsWishlists]
   )
 
@@ -218,7 +221,7 @@ function HomePage() {
    * Every dated occasion ahead, yours and your friends', nearest first.
    *
    * Not truncated: the calendar pages by month, so a date in February has to be
-   * there when you reach February. `isWishlistActive` is what keeps undated and
+   * there when you reach February. `hasUpcomingDate` is what keeps undated and
    * past lists out — the calendar only ever shows dates still ahead of you.
    *
    * The nearest one is also in the hero on purpose: the hero is the call to
@@ -227,7 +230,7 @@ function HomePage() {
    */
   const upcomingOccasions = useMemo<Occasion[]>(() => {
     const own: Occasion[] = myWishlists
-      .filter((wishlist) => isWishlistActive(wishlist.due_date))
+      .filter((wishlist) => hasUpcomingDate(wishlist.due_date))
       .map((wishlist) => ({
         id: wishlist.id,
         title: wishlist.name,
@@ -239,7 +242,7 @@ function HomePage() {
       }))
 
     const friends: Occasion[] = friendsWishlists
-      .filter((wishlist) => isWishlistActive(wishlist.due_date))
+      .filter((wishlist) => hasUpcomingDate(wishlist.due_date))
       .map((wishlist) => ({
         id: wishlist.id,
         title: wishlist.title,
@@ -318,10 +321,8 @@ function HomePage() {
     return <HomeSkeleton />
   }
 
-  const pastOnlyMessage =
-    myWishlists.length > 0
-      ? `No upcoming lists — ${myWishlists.length === 1 ? 'your list has' : `all ${myWishlists.length} of your lists have`} a date that's passed.`
-      : undefined
+  const noActiveMessage =
+    myWishlists.length > 0 ? 'No active lists. Your older ones are under “Show all”.' : undefined
 
   const displayName = user?.name || user?.username || 'there'
   const profileImage = user?.id ? profileImageUrl(user.id) : null
@@ -352,7 +353,7 @@ function HomePage() {
         claimedSoon={visibleClaimedItems}
         claimedTotal={claimedItems.length}
         ownLists={currentWishlists}
-        ownListsMessage={pastOnlyMessage ?? 'No lists yet. Tap + to make your first one.'}
+        ownListsMessage={noActiveMessage}
         friendsLists={activeFriendsWishlists}
         onNavigate={(href) => router.push(href)}
       />
@@ -422,7 +423,7 @@ function HomePage() {
           <EmptySectionHeader
             title="Your Lists"
             onShowAll={() => router.push('/wishlists/mine')}
-            message={pastOnlyMessage}
+            message={noActiveMessage}
           />
         )}
 

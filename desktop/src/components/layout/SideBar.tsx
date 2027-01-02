@@ -10,7 +10,7 @@ import { useAuth } from '../../context/AuthContext'
 import { profileImageUrl } from '../../utils/imageUrls'
 import { toaster } from '../ui/toaster'
 import { COLORS } from '../../styles/common'
-import { isWishlistActive, isWishlistCurrent } from '../../utils/wishlistUtils'
+import { isListActive } from '../../utils/wishlistUtils'
 import { ProfileSection } from './sidebar/ProfileSection'
 import { WishlistItem } from './sidebar/WishlistItem'
 import { FriendWishlistItem } from './sidebar/FriendWishlistItem'
@@ -95,19 +95,14 @@ export default function Sidebar({ isExpanded, isCollapsed, isHidden }: SidebarPr
     loadWishlists()
   }, [])
 
-  /**
-   * Same split as the home page: your own undated lists are ones you're still
-   * building toward, so they stay; a friend's undated list gives you no occasion
-   * to buy for, so it doesn't. Past dates are dropped from both — they remain on
-   * /wishlists/mine and /wishlists/friends.
-   */
+  /** Active lists only, as on the home page. The rest are on /wishlists/mine and /wishlists/friends. */
   const visibleWishlists = useMemo(
-    () => myWishlists.filter((wishlist) => isWishlistCurrent(wishlist.due_date)),
+    () => myWishlists.filter(isListActive),
     [myWishlists]
   )
 
   const visibleFriendsWishlists = useMemo(
-    () => friendsWishlists.filter((wishlist) => isWishlistActive(wishlist.due_date)),
+    () => friendsWishlists.filter(isListActive),
     [friendsWishlists]
   )
 

@@ -68,7 +68,7 @@ A real `occasion` label on the wishlist is a possible 3.1 schema addition.
 
 ### Overdue
 
-`isWishlistActive` already treats a date as active up to and including the day itself, then drops it. Kept as is.
+`hasUpcomingDate` (then `isWishlistActive`) already treats a date as active up to and including the day itself, then drops it. Kept as is.
 
 ## Due-date badge
 
@@ -118,5 +118,8 @@ It deliberately does **not** cover "someone added an item to a list you follow" 
 `isWishlistActive` parsed `YYYY-MM-DD` with `new Date(str)`, which is UTC midnight, then applied `setHours(0,0,0,0)` in local time. West of UTC that lands a day early — harmless while nothing displayed a date, wrong the moment a countdown is on screen ("in 5 days" for something 6 days out). Dates are now parsed as local.
 
 ## Consequence to watch
+
+*No longer true since January 2027: Home has a Friends' Lists shelf, and undated lists follow
+[active-lists.md](../wishlist/active-lists.md).*
 
 A friend's list that is undated, or dated more than 60 days out, no longer appears anywhere on home. It is still in the sidebar and under Show all → `/wishlists/friends`. If that turns out to be too aggressive, the fix is a "Friends' Lists" shelf below Your Lists — not widening the horizon.

@@ -26,6 +26,9 @@ export interface ClaimedItem {
   wishlist_id?: string
   /** Due date of the list this item belongs to — drives the countdown. */
   wishlist_due_date?: string | null
+  /** These two decide whether it is active when its list has no date; see isClaimedItemActive. */
+  wishlist_last_activity_at?: string | null
+  claimed_at?: string
 }
 
 export interface ClaimedItemCardProps {

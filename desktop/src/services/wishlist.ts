@@ -28,6 +28,7 @@ export interface ClaimedItemResponse {
   claimed_at?: string;
   due_date?: string | null
   wishlist_due_date?: string | null
+  wishlist_last_activity_at?: string | null
 }
 
 export interface ProcessImageResponse {

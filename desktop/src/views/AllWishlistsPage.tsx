@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { wishlistAPI } from '../services/wishlist'
 import { friendsAPI } from '../services/friends'
 import { resolveWishlistThumbnail } from '../utils/wishlistIcons'
-import { isWishlistCurrent } from '../utils/wishlistUtils'
+import { isListActive } from '../utils/wishlistUtils'
 import { COLORS } from '../styles/common'
 import { BackButton } from '../components/common/BackButton'
 import { MobileListsPage } from '../components/wishlists/MobileListsPage'
@@ -25,6 +25,7 @@ interface Wishlist {
   ownerName?: string
   due_date?: string | null
   created_at?: string
+  last_activity_at?: string | null
 }
 
 interface AllWishlistsPageProps {
@@ -117,6 +118,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_image: w.thumbnail_image,
           due_date: w.due_date,
           created_at: w.created_at,
+          last_activity_at: w.last_activity_at,
           itemCount: w.item_count,
         }))
         setWishlists(transformed)
@@ -133,6 +135,7 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
           thumbnail_token: w.thumbnail_token,
           due_date: w.due_date,
           created_at: w.created_at,
+          last_activity_at: w.last_activity_at,
           itemCount: w.item_count,
         }))
         setWishlists(transformed)
@@ -144,16 +147,15 @@ function AllWishlistsPage({ type }: AllWishlistsPageProps) {
     }
   }
 
-  // A list with no date yet is still current, the same as on home; only a passed date retires one
-  const activeWishlists = wishlists.filter(w => isWishlistCurrent(w.due_date))
-  const inactiveWishlists = wishlists.filter(w => !isWishlistCurrent(w.due_date))
+  const activeWishlists = wishlists.filter(isListActive)
+  const inactiveWishlists = wishlists.filter(w => !isListActive(w))
 
   const phonePage = (
     <MobileListsPage
       type={type}
       loading={loading}
-      current={activeWishlists}
-      past={inactiveWishlists}
+      active={activeWishlists}
+      inactive={inactiveWishlists}
       onOpenList={(id) => router.push(`/wishlist/${id}`)}
     />
   )

@@ -1,15 +1,17 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Box, Text, VStack } from '@chakra-ui/react'
 import { LuGift } from 'react-icons/lu'
 import { COLORS, PHONE } from '../../styles/common'
 import { itemSmallImageUrl } from '../../utils/imageUrls'
 import { formatDueShort, formatItemCount } from '../../utils/wishlistUtils'
+import { EmptyState } from '../common/EmptyState'
 import { ItemImage } from '../common/ItemImage'
 import { PlainRow } from '../common/PlainRow'
 import { SectionHeader } from '../common/SectionHeader'
 import { SnapCarouselRow } from '../common/SnapCarouselRow'
 import { WishlistPreviewCard, type PreviewWishlist } from '../common/WishlistPreviewCard'
 import type { ClaimedItem } from '../items/ClaimedItemCard'
+import { CreateWishlistModal } from '../wishlists/CreateWishlistModal'
 import { MobileUpNext } from './MobileUpNext'
 import type { UpNextHeroProps } from './UpNextHero'
 
@@ -19,13 +21,13 @@ const MAX_CLAIMED = 3
 interface MobileHomeProps {
   upNext: UpNextHeroProps['group'] | null
   ownListTitles: string[]
-  /** Claimed gifts due soon enough to act on, nearest first. */
+  /** Claimed gifts to show: due soon, nearest first, then those with no date. */
   claimedSoon: ClaimedItem[]
   /** Every claimed gift still ahead, including the ones too far off to show. */
   claimedTotal: number
   ownLists: PreviewWishlist[]
-  /** Said in place of the row when there are no current lists of your own. */
-  ownListsMessage: string
+  /** Said in place of the row when all of your lists are inactive. Left out when you have none. */
+  ownListsMessage?: string
   friendsLists: PreviewWishlist[]
   onNavigate: (href: string) => void
 }
@@ -75,7 +77,7 @@ function ClaimedRow({ item, onOpen }: { item: ClaimedItem; onOpen: () => void })
 
 /**
  * Phone home page, below the greeting. Whatever needs doing comes first; the
- * claimed section drops to the bottom when it would only say "nothing due".
+ * claimed section drops to the bottom when nothing in it is due soon.
  * See design/design.md, section 4.
  */
 export function MobileHome({
@@ -88,9 +90,12 @@ export function MobileHome({
   friendsLists,
   onNavigate,
 }: MobileHomeProps) {
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
   const openList = (id: string) => onNavigate(`/wishlist/${id}`)
   const shown = claimedSoon.slice(0, MAX_CLAIMED)
   const unshown = claimedTotal - shown.length
+  // Sorted dated first, so the first one says whether anything is due soon
+  const isClaimedDue = Boolean(shown[0]?.wishlist_due_date)
 
   const claimed = (
     <Box px={4}>
@@ -122,7 +127,7 @@ export function MobileHome({
     <VStack display={{ base: 'flex', md: 'none' }} align="stretch" gap={8} pt={3} pb={6}>
       {upNext && <MobileUpNext group={upNext} ownListTitles={ownListTitles} onOpenList={openList} />}
 
-      {shown.length > 0 && claimed}
+      {isClaimedDue && claimed}
 
       <Box>
         <Box px={4}>
@@ -130,8 +135,14 @@ export function MobileHome({
         </Box>
         {ownLists.length > 0 ? (
           <CoverRow lists={ownLists} onOpen={openList} />
-        ) : (
+        ) : ownListsMessage ? (
           <Box px={4}><Note>{ownListsMessage}</Note></Box>
+        ) : (
+          <EmptyState
+            title="No wishlists yet"
+            message="Make one for a birthday, a holiday, or things you just want."
+            action={{ label: 'Create wishlist', onClick: () => setIsCreateOpen(true) }}
+          />
         )}
       </Box>
 
@@ -144,7 +155,9 @@ export function MobileHome({
         </Box>
       )}
 
-      {shown.length === 0 && claimed}
+      {!isClaimedDue && claimed}
+
+      <CreateWishlistModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
     </VStack>
   )
 }

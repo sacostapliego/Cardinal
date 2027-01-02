@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Box, Button, Heading, HStack, SimpleGrid } from '@chakra-ui/react'
+import { LuPlus } from 'react-icons/lu'
 import { COLORS, PHONE } from '../../styles/common'
 import { useBackNavigation } from '../../hooks/useBackNavigation'
 import { EmptyState } from '../common/EmptyState'
@@ -52,8 +53,8 @@ function ListSwitch({ type }: { type: ListsType }) {
 interface MobileListsPageProps {
   type: ListsType
   loading: boolean
-  current: PreviewWishlist[]
-  past: PreviewWishlist[]
+  active: PreviewWishlist[]
+  inactive: PreviewWishlist[]
   onOpenList: (id: string) => void
 }
 
@@ -61,18 +62,35 @@ interface MobileListsPageProps {
  * Phone version of the lists pages. The title and switch stay put while a page
  * loads, so moving between Mine and Friends' only changes the covers.
  */
-export function MobileListsPage({ type, loading, current, past, onOpenList }: MobileListsPageProps) {
+export function MobileListsPage({ type, loading, active, inactive, onOpenList }: MobileListsPageProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<ListSort | null>(null)
 
-  const isEmpty = !loading && current.length + past.length === 0
-  const shownCurrent = sortLists(searchLists(current, query), sort)
-  const shownPast = sortLists(searchLists(past, query), sort)
+  const isEmpty = !loading && active.length + inactive.length === 0
+  const shownActive = sortLists(searchLists(active, query), sort)
+  const shownInactive = sortLists(searchLists(inactive, query), sort)
 
   return (
     <Box display={{ base: 'block', md: 'none' }} p={4} pb={6}>
-      <Heading size="3xl" color={COLORS.white}>Wishlists</Heading>
+      {/* As tall as the button on both pages, so the switch does not move between them */}
+      <HStack justify="space-between" minH="2.75rem">
+        <Heading size="3xl" color={COLORS.white}>Wishlists</Heading>
+        {type === 'mine' && (
+          // The negative margin lines the label up with the covers' right edge
+          <Button
+            bg="transparent"
+            color={COLORS.white}
+            size="sm"
+            h="2.75rem"
+            mr={-3}
+            onClick={() => setIsCreateOpen(true)}
+          >
+            <LuPlus />
+            New List
+          </Button>
+        )}
+      </HStack>
       <ListSwitch type={type} />
 
       {/* Kept while loading, so the covers do not jump down when they arrive */}
@@ -112,7 +130,7 @@ export function MobileListsPage({ type, loading, current, past, onOpenList }: Mo
               message="Open a list a friend shares with you and save it to keep it here."
             />
           )
-        ) : shownCurrent.length + shownPast.length === 0 ? (
+        ) : shownActive.length + shownInactive.length === 0 ? (
           <EmptyState
             title="No lists found"
             message={`Nothing matches “${query.trim()}”.`}
@@ -120,11 +138,11 @@ export function MobileListsPage({ type, loading, current, past, onOpenList }: Mo
           />
         ) : (
           <>
-            <WishlistPreviewGrid wishlists={shownCurrent} onOpen={onOpenList} />
-            {shownPast.length > 0 && (
-              <Box mt={shownCurrent.length > 0 ? 8 : 0}>
-                <SectionHeader title="Past" />
-                <WishlistPreviewGrid wishlists={shownPast} onOpen={onOpenList} />
+            <WishlistPreviewGrid wishlists={shownActive} onOpen={onOpenList} />
+            {shownInactive.length > 0 && (
+              <Box mt={shownActive.length > 0 ? 8 : 0}>
+                <SectionHeader title="Inactive" />
+                <WishlistPreviewGrid wishlists={shownInactive} onOpen={onOpenList} />
               </Box>
             )}
           </>

@@ -4,7 +4,7 @@ import { Box, HStack, VStack, Heading, Text, SimpleGrid } from '@chakra-ui/react
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { wishlistAPI, type ClaimedItemResponse } from '../services/wishlist'
-import { isWishlistActive } from '../utils/wishlistUtils'
+import { isClaimedItemActive } from '../utils/wishlistUtils'
 import { COLORS } from '../styles/common'
 import { itemSmallImageUrl } from '../utils/imageUrls'
 import { ClaimedItemCard, type ClaimedItem } from '../components/items/ClaimedItemCard'
@@ -58,6 +58,8 @@ function AllClaimedItemsPage() {
         color: item.wishlist_color,
         wishlist_id: item.wishlist_id,
         wishlist_due_date: item.wishlist_due_date,
+        wishlist_last_activity_at: item.wishlist_last_activity_at,
+        claimed_at: item.claimed_at,
       }))
       setItems(transformed)
     } catch (error) {
@@ -69,8 +71,8 @@ function AllClaimedItemsPage() {
 
   const getImageUrl = (item: ClaimedItem) => itemSmallImageUrl(item)
 
-  const activeItems = items.filter(item => isWishlistActive(item.wishlist_due_date))
-  const inactiveItems = items.filter(item => !isWishlistActive(item.wishlist_due_date))
+  const activeItems = items.filter(isClaimedItemActive)
+  const inactiveItems = items.filter(item => !isClaimedItemActive(item))
 
   const handleNavigate = (wishlistId: string, itemId: string) => {
     router.push(`/wishlist/${wishlistId}/${itemId}`)
